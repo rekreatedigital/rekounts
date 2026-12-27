@@ -54,7 +54,8 @@ class AppController:
                  on_error=None, on_notice=None, min_seconds=0.3, run_async=None,
                  on_state=None, on_result=None,
                  max_recording_seconds=0, filter_hallucinations=True,
-                 on_recording_ended=None, warn_before_seconds=30, clock=None):
+                 on_recording_ended=None, warn_before_seconds=30, clock=None,
+                 on_recover=None):
         self.recorder = recorder
         self.transcriber = transcriber
         self.cleaner = cleaner
@@ -76,6 +77,7 @@ class AppController:
         # succeeded, so the dashboard history captures dictation even when no text
         # field was focused. Fired from the processing thread; marshal to the UI.
         self.on_result = on_result or (lambda raw, cleaned, duration_s, inserted: None)
+        self.on_recover = on_recover
         # on_recording_ended(): fired the moment a recording leaves RECORDING for
         # ANY reason — a gesture stop, the overlay ✓/✕, or the auto-stop timer.
         # The hotkey gesture uses it to drop a stale latch (via external_stop) so
@@ -436,11 +438,19 @@ class AppController:
             return
         outcome = self.inserter.insert(cleaned)
         inserted = _insertion_succeeded(outcome)
-        if not inserted:
+        # Only promise History after the commit. False means saving was off,
+        # while legacy callbacks return None after handling the result.
+        try:
+            saved = self.on_result(raw, cleaned, duration_s, inserted) is not False
+        except Exception as error:
+            saved = False
+            log.warning("History write failed (%s)", type(error).__name__)
+            if inserted:
+                self.on_error("Text sent, but could not save it to History.")
+        if not inserted and not saved and self.on_recover:
+            self.on_recover(cleaned)
+        elif not inserted and saved:
             self.on_notice(self._undelivered_notice(outcome))
-        # Fire AFTER insertion regardless of outcome: the history is the safety
-        # net when the cursor wasn't in a text field.
-        self.on_result(raw, cleaned, duration_s, inserted)
 
     def _undelivered_notice(self, outcome) -> str:
         """Wording for a dictation that did not reach the cursor.

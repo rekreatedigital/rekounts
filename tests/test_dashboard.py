@@ -96,6 +96,16 @@ def test_open_and_raise_keeps_the_current_page(hub):
     assert hub.stack.currentIndex() == 1
 
 
+def test_unsaved_dictation_is_selectable_plain_text_in_its_own_window(hub):
+    text = "<b>draft</b> " * 10000
+    hub.recover_dictation(text)
+    editor = hub.findChild(QtWidgets.QPlainTextEdit)
+    assert editor.isVisible() and editor.isReadOnly()
+    assert editor.toPlainText() == text
+    assert "copy" in editor.windowTitle().lower()
+    editor.close()
+
+
 def test_settings_is_a_page_not_a_second_window(hub):
     assert isinstance(hub.settings, SettingsPage)
     # Embedded in the stack -> it can never appear as its own top-level window.

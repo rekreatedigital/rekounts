@@ -1063,6 +1063,7 @@ def _run():
         # marshal them onto the Qt GUI thread.
         state = QtCore.Signal(str)              # "idle" | "recording" | "processing"
         result = QtCore.Signal(str, str, float, bool)  # raw, cleaned, duration_s, inserted
+        recover = QtCore.Signal(str)
         notify = QtCore.Signal(str)
 
         def __init__(self, notices):
@@ -1113,7 +1114,12 @@ def _run():
     overlay.set_pill_enabled(bool(cfg.get("show_pill")))
     bridge.state.connect(overlay.set_state)
 
-    bridge.result.connect(history.add)
+    def record_result(raw, cleaned, duration_s, inserted):
+        # Commit on the worker before announcing success or going idle.
+        if history.add(raw, cleaned, duration_s, inserted) is None:
+            return False
+        bridge.result.emit(raw, cleaned, duration_s, inserted)
+        return True
 
     # The sticky note. Built here — not lazily on first open — so the tray entry
     # is instant and, more importantly, so the saved note is read once at
@@ -1180,7 +1186,8 @@ def _run():
         on_notice=lambda m: (log.info(m), bridge.notify.emit(m)),
         run_async=run_async,
         on_state=on_state,
-        on_result=bridge.result.emit,
+        on_result=record_result,
+        on_recover=bridge.recover.emit,
         max_recording_seconds=cfg.get("max_recording_seconds"),
         filter_hallucinations=cfg.get("filter_hallucinations"),
         on_recording_ended=on_recording_ended,
@@ -1467,9 +1474,7 @@ def _run():
         open_settings = settings.show if settings is not None else dashboard.open_and_raise
 
     # A finished dictation should appear in an open Hub without a page switch.
-    # bridge.result is GUI-thread-marshaled and is already connected to
-    # history.add above, so connecting here runs AFTER it — the row is written
-    # before the visible page re-queries the store.
+    bridge.recover.connect(dashboard.recover_dictation)
     on_recorded = getattr(dashboard, "on_result_recorded", None)
     if callable(on_recorded):
         bridge.result.connect(on_recorded)

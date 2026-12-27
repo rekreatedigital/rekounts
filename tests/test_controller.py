@@ -296,6 +296,26 @@ def test_on_result_fires_inserted_false_when_no_text_field():
     assert any("history" in n.lower() for n in notices)
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_no_target_and_no_history_recovers_text_without_claiming_a_save(tmp_path, enabled):
+    from rekounts.history import History
+
+    h = History(tmp_path / "history.db", enabled=enabled)
+    h._conn.execute("PRAGMA query_only=ON")
+    ctrl, *_, notices, errors = build(inserter=RecordingInserter("no_target"))
+    recovered = []
+    ctrl.on_result = lambda *args: h.add(*args) is not None
+    ctrl.on_recover = recovered.append
+    try:
+        ctrl.start_recording()
+        ctrl.stop_recording()
+        assert recovered == ["Hello world"]
+        assert h.count() == 0
+        assert not any("in History" in n for n in notices + errors)
+    finally:
+        h.close()
+
+
 def _notice_for(outcome):
     inserter = RecordingInserter(outcome=outcome)
     ctrl, rec, trans, inserter, states, results, notices, errors = build(

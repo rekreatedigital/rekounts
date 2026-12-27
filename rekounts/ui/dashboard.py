@@ -722,6 +722,18 @@ class Dashboard(QtWidgets.QWidget):
         return out
 
     # ------------------------------------------------------- live page refresh
+    @QtCore.Slot(str)
+    def recover_dictation(self, text):
+        """Last copy when insertion failed and History could not keep it."""
+        editor = QtWidgets.QPlainTextEdit(self)
+        editor.setWindowFlag(QtCore.Qt.Window)
+        editor.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        editor.setWindowTitle("Insertion incomplete and no History copy — copy before closing")
+        editor.setReadOnly(True)
+        editor.setPlainText(text)
+        editor.resize(640, 400)
+        editor.show()
+
     @QtCore.Slot(str, str, float, bool)
     def on_result_recorded(self, raw, cleaned, duration_s, inserted):
         """A dictation just finished (wired to Bridge.result, already marshaled
