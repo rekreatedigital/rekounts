@@ -147,6 +147,33 @@ def test_right_as_a_filler_is_still_removed():
 
 
 @pytest.mark.parametrize("sentence", [
+    "I know that that is true.",
+    "Wait, wait, let me explain.",
+    "Stop, stop, stop!",
+    "Never, never do that again.",
+    "Knock knock, who is there?",
+    "The train goes choo choo.",
+    "Oui, oui, je comprends.",
+    "Non, non, pas du tout.",
+    "Es war sehr sehr schön.",
+    "Ja, ja, ich komme.",
+    "Sí, sí, estoy de acuerdo.",
+    "Fue muy muy divertido.",
+    "Vamos, vamos, que es tarde.",
+    "Ang ganda ganda ng lugar.",
+    "Ang saya saya ko ngayon!",
+    "Gabi gabi siyang nagbabasa.",
+    "Dahan dahan lang.",
+    "Oo, oo, naiintindihan ko.",
+    "Hindi, hindi ako iyon.",
+    "Hej, hej!",
+    "Ciao, ciao!",
+])
+def test_grammatical_and_emphatic_doubles(sentence):
+    assert app_cleaner().clean(sentence) == sentence
+
+
+@pytest.mark.parametrize("sentence", [
     "The initials are J. J. and the last name is Smith.",
     "It is 2 sq. ft. per person.",
     "We need a 3 in. pipe.",

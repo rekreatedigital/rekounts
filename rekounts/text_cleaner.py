@@ -17,9 +17,12 @@ INTENTIONAL_DOUBLES = {
     "very", "no", "so", "ha", "haha", "yeah", "really", "bye", "hey",
     "hi", "ok", "okay", "please", "now", "go", "run", "help", "yes",
     "had", "long", "far", "many", "much", "super", "win", "same",
+    "that", "wait", "stop", "never", "knock", "choo",
+    "oui", "non", "ja", "sehr", "sí", "muy", "vamos", "hej", "ciao",
     # Languages where the doubled word IS the grammar: French "nous nous
     # sommes", Tagalog "araw araw" (every day), "iba iba" (various).
     "nous", "vous", "araw", "iba", "sige", "halo",
+    "ganda", "saya", "gabi", "dahan", "oo", "hindi",
 }
 
 # Repeated digits are a phone number, a PIN or an amount, never a stutter:
