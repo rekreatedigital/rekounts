@@ -243,6 +243,10 @@ class NanoTranscriber(Transcriber):
         with self._lock:
             if cancelled():
                 raise TranscriptionCancelled()
+            # The detector and its gain estimate run before log_mel can
+            # neutralize a bad sample from the microphone.
+            if not np.isfinite(audio).all():
+                audio = np.nan_to_num(audio, posinf=0, neginf=0)
             segments = [previous] if previous is not None else []
             before, speech = self._without_silence(
                 audio, lead, repeats=bool(segments and segments[-1].text))

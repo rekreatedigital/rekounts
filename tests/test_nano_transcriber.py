@@ -666,3 +666,13 @@ def test_turning_off_the_filter_recovers_already_prepared_nano_output():
     session.join()
     session.transcriber.filter_provider = lambda: False
     assert session.finish(audio) == "Okay."
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_detector_gets_finite_audio_even_when_one_mic_sample_is_bad(monkeypatch, bad):
+    audio = np.zeros(RATE, dtype="float32")
+    audio[0], audio[1000] = -1, bad
+    monkeypatch.setattr(nano_transcriber, "speech_only",
+                        lambda a: a if np.isfinite(a).all() else a[:0])
+    assert engine(EmptyRoom(.0001)).transcribe(audio) == "Okay."
+    assert not np.isfinite(audio[1000])
