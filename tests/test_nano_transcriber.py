@@ -397,6 +397,25 @@ def test_a_mouse_click_in_a_pause_does_not_bring_the_silence_back():
     np.testing.assert_array_equal(kept, np.concatenate((speech, speech)))
 
 
+@pytest.mark.parametrize("click", [0, -1])
+def test_a_click_cannot_hide_a_soft_phrase_in_the_same_pause(click):
+    # The click is a thousand times louder than the voice. If it decided how far
+    # the pause is turned up, the voice would stay too soft for the detector.
+    gap = talk((.6, .00001), (1, .001), (.6, .00001))
+    gap[click] = 1
+    loud = talk((2, .1))
+    audio = np.concatenate((loud, gap, loud))
+
+    def detect(sound, **_):
+        if len(sound) > len(gap):
+            return [{"start": 0, "end": len(loud)},
+                    {"start": len(loud) + len(gap), "end": len(sound)}]
+        assert np.std(sound[RATE:int(1.5 * RATE)]) > .02, "still too soft to hear"
+        return [{"start": 0, "end": len(sound)}]
+
+    np.testing.assert_array_equal(speech_only(audio, vad=detect), audio)
+
+
 def test_an_even_pause_is_not_checked_twice():
     speech = talk((2, .1))
     audio = np.concatenate((speech, talk((4, .0001)), speech))

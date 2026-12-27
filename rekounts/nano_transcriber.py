@@ -96,8 +96,11 @@ def speech_only(audio, vad=None):
         if _holds_a_sound(gap):
             # Beside loud speech the detector misses softly spoken words. Asked
             # about the gap alone, turned up, it hears them - and still tells
-            # them from a mouse click, which a volume check cannot.
-            parts += [gap[s["start"]:s["end"]] for s in heard(normalize_gain(gap))]
+            # them from a mouse click, which a volume check cannot. The click
+            # must not decide how far it is turned up, though.
+            peak = np.percentile(np.abs(gap), 99)
+            louder = normalize_gain(np.clip(gap, -peak, peak))
+            parts += [gap[s["start"]:s["end"]] for s in heard(louder)]
         parts.append(audio[span["start"]:span["end"]])
         end = span["end"]
     return np.concatenate(parts)
