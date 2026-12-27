@@ -146,6 +146,15 @@ def test_right_as_a_filler_is_still_removed():
     assert app_cleaner().clean("We won, right, and moved on.") == "We won, and moved on."
 
 
+@pytest.mark.parametrize(("sentence", "expected"), [
+    ("Go. No. Um, next.", "Go. No. Next."),
+    ("She sat. Um, then she left.", "She sat. Then she left."),
+    ("We saw the sun. Um, then it rained.", "We saw the sun. Then it rained."),
+])
+def test_short_words_are_not_initials_or_calendar_names(sentence, expected):
+    assert app_cleaner().clean(sentence) == expected
+
+
 @pytest.mark.parametrize("sentence", [
     "I know that that is true.",
     "Wait, wait, let me explain.",
