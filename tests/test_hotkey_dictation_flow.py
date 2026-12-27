@@ -6,7 +6,10 @@ tap-duration + the double-tap window (~0.4-0.65s), which CLEARS the controller's
 0.3s min-duration guard — so ending it with stop_recording() would transcribe and
 paste ambient audio. The gesture must cancel (discard) instead.
 """
+import threading
+
 import numpy as np
+import pytest
 
 from rekounts.controller import AppController
 from rekounts.hotkey_manager import TapHoldGesture
@@ -273,3 +276,87 @@ def test_fresh_gesture_can_stop_a_recording_it_never_started():
     assert trans.calls == 1                        # the recording was finished
     fresh.key_up()
     assert fresh.state == "IDLE"                    # reusable
+
+
+@pytest.mark.parametrize("edge", ["start", "release", "timeout"])
+def test_external_end_racing_a_gesture_finishes_once(edge):
+    gesture, ctrl, rec, trans, _, clock, sched = wire()
+    states = []
+    ctrl.on_state = states.append
+    ending, entered = threading.Event(), threading.Event()
+
+    def ended():
+        ending.set()
+        entered.wait(2)
+        gesture.external_stop()
+
+    ctrl.on_recording_ended = ended
+
+    def racing(callback):
+        entered.set()
+        return callback()
+
+    if edge == "start":
+        ctrl.start_recording()  # a fresh gesture in front of a live recording
+        gesture._on_start = lambda: racing(ctrl.start_recording)
+        action = gesture.key_down
+        finish = ctrl.cancel_recording
+    else:
+        gesture.key_down()
+        if edge == "release":
+            clock.advance(1)
+            gesture._on_stop = lambda: racing(ctrl.stop_recording)
+            action = gesture.key_up
+        else:
+            gesture.key_up()
+            gesture._on_cancel = lambda: racing(ctrl.cancel_recording)
+            action = sched.fire
+        finish = ctrl._auto_stop
+
+    external = threading.Thread(target=finish, daemon=True)
+    worker = threading.Thread(target=action, daemon=True)
+    external.start()
+    assert ending.wait(2)
+    worker.start()
+    assert entered.wait(2)
+    external.join(2)
+    worker.join(2)
+    assert not external.is_alive() and not worker.is_alive(), "gesture deadlocked"
+    if edge == "start":
+        gesture.key_up()
+        assert states == ["recording", "idle"]
+    else:
+        assert states == ["recording", "processing", "idle"]
+    assert gesture.state == "IDLE"
+    assert rec.stops == 1
+    assert trans.calls == (0 if edge == "start" else 1)
+
+
+def test_worker_emits_idle_before_the_next_start():
+    gesture, ctrl, _, _, _, pending, clock, _ = wire_deferred()
+    states = []
+    ctrl.on_state = states.append
+    gesture.key_down()
+    clock.advance(1)
+    gesture.key_up()
+    idle, resume = threading.Event(), threading.Event()
+    sync = ctrl._sync_state
+
+    def pause_before_idle_notification():
+        if ctrl.sm.state == DictationState.IDLE:
+            idle.set()
+            resume.wait(2)
+        sync()
+
+    ctrl._sync_state = pause_before_idle_notification
+    worker = threading.Thread(target=pending.pop(), daemon=True)
+    worker.start()
+    assert idle.wait(2)
+    starter = threading.Thread(target=gesture.key_down, daemon=True)
+    starter.start()
+    starter.join(0.1)
+    resume.set()
+    worker.join(2)
+    starter.join(2)
+    assert not worker.is_alive() and not starter.is_alive()
+    assert states == ["recording", "processing", "idle", "recording"]

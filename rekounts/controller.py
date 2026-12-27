@@ -109,6 +109,7 @@ class AppController:
         self.sm = StateMachine()
         self._last_state = self.sm.state.value
         self._lifecycle_lock = threading.RLock()
+        self._cancelling = False
         self._background = None
         self.last_timings = {}
 
@@ -244,7 +245,7 @@ class AppController:
         from) or when the microphone failed. The hotkey gesture uses this to
         avoid latching itself around a recording that never began.
         """
-        if not self.sm.to_recording():
+        if self._cancelling or not self.sm.to_recording():
             return False
         self._sync_state()
         try:
@@ -283,20 +284,15 @@ class AppController:
 
     def stop_recording(self):
         with self._lifecycle_lock:
-            self._stop_recording()
-
-    def _stop_recording(self):
-        if self.sm.state.name != "RECORDING":
-            return
-        if not self.sm.to_processing():
-            return
-        if self._background is not None:
-            self._background.stop()
-        self._cancel_autostop()
-        self._sync_state()
-        # We have left RECORDING — resync the hotkey gesture before the (possibly
-        # long) processing work, so a hotkey stop and an overlay/auto stop leave
-        # the gesture in the same clean state.
+            if not self.sm.to_processing():
+                return
+            if self._background is not None:
+                self._background.stop()
+            self._cancel_autostop()
+            self._sync_state()
+        # A gesture holds its lock across the controller call to serialize edges.
+        # Never take it back under the lifecycle lock. PROCESSING keeps a new
+        # recording from starting before its predecessor's latch is cleared.
         self._notify_recording_ended()
         self.on_overlay_hide()
         if self.run_async:
@@ -306,7 +302,14 @@ class AppController:
 
     def cancel_recording(self):
         with self._lifecycle_lock:
+            if not self.is_recording():
+                return
             self._cancel_recording()
+        try:
+            self._notify_recording_ended()
+        finally:
+            with self._lifecycle_lock:
+                self._cancelling = False
 
     def _cancel_recording(self):
         """Abort an in-progress recording: stop the mic, discard prepared text
@@ -317,8 +320,6 @@ class AppController:
         background worker checks cancellation between decoder segments, but a
         PROCESSING-state cancel would also need a visible affordance on the pill.
         """
-        if self.sm.state.name != "RECORDING":
-            return
         self._cancel_autostop()
         if self._background is not None:
             self._background.cancel()
@@ -328,9 +329,11 @@ class AppController:
         except Exception as e:
             log.warning("cancel: recorder.stop() failed: %s", e)
         self.on_overlay_hide()
+        # Cancel goes straight to IDLE. Refuse starts until external_stop has
+        # run, or this old notification could unlatch a brand-new recording.
+        self._cancelling = True
         self.sm.to_idle()
         self._sync_state()
-        self._notify_recording_ended()
 
     def toggle(self):
         if self.sm.state.name == "IDLE":
@@ -376,8 +379,9 @@ class AppController:
         finally:
             if background is not None:
                 background.cancel()
-            self.sm.to_idle()
-            self._sync_state()
+            with self._lifecycle_lock:
+                self.sm.to_idle()
+                self._sync_state()
 
     def _finish_final(self, raw, duration_s):
         # Suppress Whisper's phantom phrases on silence/noise. TWO gates, and
