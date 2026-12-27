@@ -52,3 +52,11 @@ def test_every_published_model_has_its_license_on_the_notice_page():
         assert f"`{name}`" in page and spec["upstream"] in page
     assert "END OF TERMS AND CONDITIONS" in page        # the whole Apache text
     assert "Copyright (c) 2025 Ilya Stupakov" in page
+
+
+def test_refreshing_nano_hashes_keeps_the_release_and_language_restriction():
+    import ast
+    name = "cohere-nano"
+    spec = models.MANIFEST[name]
+    entry = publish.manifest_snippet(name, spec["upstream"], spec["files"], spec["engine"])
+    assert ast.literal_eval("{" + entry + "}")[name] == spec

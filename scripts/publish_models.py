@@ -118,9 +118,12 @@ def describe(files: dict) -> dict:
 
 def manifest_snippet(name: str, upstream: str, described: dict,
                      engine: str = "whisper") -> str:
+    known = models.MANIFEST.get(name, {})
     lines = [f'    "{name}": {{',
              f'        "upstream": "{upstream}",',
              *([f'        "engine": "{engine}",'] if engine != "whisper" else []),
+             *(f'        "{key}": {known[key]!r},'
+               for key in ("tag", "languages") if key in known),
              '        "files": {']
     width = max(map(len, described)) + 2
     for filename, meta in described.items():
