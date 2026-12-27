@@ -1154,6 +1154,10 @@ def _run():
         filter_hallucinations=cfg.get("filter_hallucinations"),
         on_recording_ended=on_recording_ended,
     )
+    # The controller owns the model now. This function runs as long as the app
+    # does, so its own reference would keep the first model in memory - 0.3 to
+    # 0.7 GB - for the rest of the session after another one has replaced it.
+    del transcriber
     # Pill buttons: ✕ discards the recording, ✓ finishes it. Both controller
     # entry points are thread-safe and no-op outside the RECORDING state.
     overlay.on_cancel = controller.cancel_recording
@@ -1494,7 +1498,7 @@ def _run():
     app.aboutToQuit.connect(cleanup)
 
     log.info("Rekounts started (device=%s, hotkey=%s)",
-             transcriber.device, cfg.get("hotkey"))
+             controller.transcriber.device, cfg.get("hotkey"))
     # tray.notify enforces the notifications switch itself now.
     tray.notify("Rekounts is running. Hold or double-tap %s to dictate."
                 % _pretty_hotkey(cfg))
