@@ -156,8 +156,10 @@ class NanoModel:
     def transcribe(self, audio, language=None, *, clean=False, cancelled=None):
         """Text for one window, and how sure the model is that nobody spoke.
 
-        On silence and noise this model simply ends the text before it begins,
-        so the probability of ending right there IS its no-speech evidence.
+        On silence this model usually ends the text before it begins, so the
+        probability of ending right there is its no-speech evidence. It stays
+        tiny even when the model invents a word for a noise: compare it with
+        _MAYBE_NOBODY in nano_transcriber, not with Whisper's 0.6.
 
         `clean` leaves out hesitations, half-words and restarts. `cancelled` is
         polled between tokens; when it turns true the result is returned as it

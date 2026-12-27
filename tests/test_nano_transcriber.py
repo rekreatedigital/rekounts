@@ -84,7 +84,7 @@ class Script:
 
     def transcribe(self, audio, language=None, *, clean=False, cancelled=None):
         self.calls.append((len(audio), language, clean))
-        spoken = [round((v - 0.6) * 2000) for v in dict.fromkeys(audio.tolist()) if v]
+        spoken = [round((v - 0.6) * 2000) for v in dict.fromkeys(audio.tolist()) if v > 0]
         if not spoken:
             return "", 0.99
         text = " ".join(self.words[n - 1] for n in spoken).rstrip(".,")
@@ -570,3 +570,65 @@ def test_clean_cut_inside_a_repeated_sentence_preserves_its_tail():
     seam = stitch(left, right)
     assert seam is not None
     assert " ".join(seam).count("ahead") == 9
+
+
+def test_one_broken_sample_does_not_throw_the_prepared_text_away():
+    script = Script(words(60))
+    script.audio[18 * RATE] = np.nan
+    session, audio = record(script, 30)
+    assert spoken(session.finish(audio)) == words(60)
+    assert session.completed_samples == 20 * RATE
+
+
+# --------------------------------------------------- words for what nobody said
+class EmptyRoom(Script):
+    """Like the real model, it writes a word for silence. `doubt` is the chance
+    it gave to "nobody spoke" while doing so."""
+
+    def __init__(self, doubt):
+        super().__init__(words(8))
+        self.doubt = doubt
+
+    def transcribe(self, audio, language=None, **options):
+        text, _ = super().transcribe(audio, language, **options)
+        return text or "Okay.", self.doubt
+
+
+def test_a_word_invented_for_an_empty_room_is_dropped():
+    assert engine(EmptyRoom(.0001)).transcribe(np.zeros(3 * RATE, dtype="float32")) == ""
+
+
+def test_the_detector_alone_cannot_take_a_word_away(monkeypatch):
+    # A voice too soft for the detector: the model was sure, so its word stays,
+    # and a dictation like any other never waits for the detector.
+    def never(audio, vad=None):
+        raise AssertionError("the detector was asked")
+    monkeypatch.setattr(nano_transcriber, "speech_only", never)
+    monkeypatch.setattr(nano_transcriber, "_nobody_speaks", never)
+    room = np.zeros(3 * RATE, dtype="float32")
+    assert engine(EmptyRoom(1e-7)).transcribe(room) == "Okay."
+
+
+def test_the_models_doubt_alone_cannot_take_a_word_away():
+    script = EmptyRoom(.0001)
+    assert engine(script).transcribe(script.audio[:2 * WORD]) == "Word1 word2."
+
+
+def test_a_failing_detector_never_costs_a_word(monkeypatch):
+    def broken(audio, vad=None):
+        raise RuntimeError("no detector")
+    monkeypatch.setattr(nano_transcriber, "speech_only", broken)
+    script = EmptyRoom(.0001)
+    assert engine(script).transcribe(script.audio[:2 * WORD]) == "Word1 word2."
+
+
+def test_silence_after_speech_is_judged_without_the_speech_before_it():
+    # With four seconds of speech in front the model would be sure of itself.
+    script = EmptyRoom(.0001)
+    trans = engine(script)
+    audio = np.concatenate((script.audio, np.zeros(6 * RATE, dtype="float32")))
+    options = trans.decode_options()
+    segments = trans.decode_segments(
+        audio, options, previous=Segment("Word1 to word8."), lead=OVERLAP_SAMPLES)
+    assert [n for n, _, _ in script.calls] == [6 * RATE]
+    assert trans.finalize_segments(segments, options) == "Word1 to word8."

@@ -50,6 +50,13 @@ _PADDING_MS = 400
 # A second this much quieter than the speech around it may be a silence.
 _QUIET_SHARE = 0.25
 
+# Given nothing but room noise this model writes "Okay." or "Thank you." more
+# often than not, and it sounds sure of itself. It still gives itself away: the
+# chance it saw for "nobody spoke" was 0.00003 to 0.008 in 57 of those cases and
+# at most 0.00002 for 80 real one-word answers. That alone would be a thin line,
+# so the silence detector has to agree before a word is dropped.
+_MAYBE_NOBODY = 1e-5
+
 
 @dataclass(frozen=True)
 class Segment:
@@ -94,6 +101,14 @@ def speech_only(audio, vad=None):
         parts.append(audio[span["start"]:span["end"]])
         end = span["end"]
     return np.concatenate(parts)
+
+
+def _nobody_speaks(audio):
+    try:
+        return not len(speech_only(audio))
+    except Exception as e:
+        log.warning("silence detection failed (%s); keeping the text", type(e).__name__)
+        return False
 
 
 def _loudness(audio):
@@ -215,6 +230,9 @@ class NanoTranscriber(Transcriber):
                 speech, options.language, clean=options.clean, cancelled=cancelled)
             if cancelled():
                 raise TranscriptionCancelled()
+            if text and no_speech >= _MAYBE_NOBODY and _nobody_speaks(speech):
+                log.info("nobody speaks here; dropping what was written for it")
+                text = ""
             return text, no_speech
 
         with self._lock:
@@ -255,12 +273,14 @@ class NanoTranscriber(Transcriber):
             return before, speech
         try:
             heard = speech_only(speech)
+            if not len(heard):
+                # Nobody speaks, or too softly for the detector. The model gets
+                # to judge it, without the overlap: speech in there would make
+                # it sure of whatever it writes for the silence after it.
+                return before[:0] if repeats else before, speech
             # Nobody speaking in the overlap means nothing repeats. But if its
             # words were never written, all of it is still needed.
-            return (speech_only(before) if repeats else before,
-                    # Nobody speaking at all? The model is the better judge of a
-                    # very quiet voice, and it writes nothing for plain noise.
-                    heard if len(heard) else speech)
+            return speech_only(before) if repeats else before, heard
         except Exception as e:
             # Shortening is a refinement. It must never cost the dictation.
             log.warning("silence detection failed (%s); decoding everything",

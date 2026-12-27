@@ -67,6 +67,23 @@ def test_repeated_words_do_not_decide_an_ambiguous_join():
         == ("send the", "report now send the report now done")
 
 
+def test_a_sentence_started_again_at_the_cut_is_not_taken_for_the_first_time():
+    # The five matching words are the FIRST "send the report to me". The overlap
+    # is only the "send the" after it, so joining here would lose a sentence.
+    assert stitch("okay then send the report to me send the",
+                  "send the report to me today please") is None
+
+
+def test_how_often_a_word_was_repeated_is_never_guessed():
+    # Both edges fit, but so they would after "no no no" and "no no no no".
+    assert stitch("start no no", "no no stop") is None
+
+
+def test_a_repetition_that_stops_midway_still_shows_where_it_goes_on():
+    assert stitch("let us go ahead go ahead go", "go ahead go ahead go home") \
+        is not None
+
+
 def test_repeated_words_stress():
     for pattern in PATTERNS:
         counts = simulate(pattern)
