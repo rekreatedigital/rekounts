@@ -484,8 +484,14 @@ def test_both_engines_can_load_after_qt():
     """Picking the other engine in Settings loads it while Qt is running. On
     Windows onnxruntime cannot load any more once Qt's runtime is in, so both
     engines' libraries go first."""
+    import importlib.util
     import inspect
     import subprocess
+
+    startup = inspect.getsource(app_main._run)
+    assert startup.index("load_native_libraries()") < startup.index("PySide6")
+    if importlib.util.find_spec("faster_whisper") is None:
+        pytest.skip("requirements-test.txt omits the native speech stack")
 
     done = subprocess.run(
         [sys.executable, "-c",
@@ -495,10 +501,6 @@ def test_both_engines_can_load_after_qt():
          "import ctranslate2, onnxruntime, faster_whisper.vad\n"],
         capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr[-2000:]
-
-    startup = inspect.getsource(app_main._run)
-    assert startup.index("load_native_libraries()") < startup.index("PySide6")
-
 
 # --------------------------------------------------------------------------
 # Inserter construction reads the documented config keys
