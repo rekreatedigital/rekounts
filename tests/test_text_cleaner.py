@@ -8,6 +8,20 @@ def test_strips_filler_words():
     assert c.clean("um so uh this is a test") == "so this is a test"
 
 
+def test_filler_removal_copies_only_local_context():
+    class Measured(str):
+        copied = 0
+
+        def __getitem__(self, key):
+            part = super().__getitem__(key)
+            self.copied += len(part)
+            return part
+
+    text = Measured("I think, um, we agree uh. " * 500)
+    assert TextCleaner()._strip_fillers(text).count("we agree") == 500
+    assert text.copied < 4 * len(text)
+
+
 def test_filler_stripping_is_case_insensitive_and_word_bounded():
     c = TextCleaner(strip_fillers=True, auto_capitalize=False, fix_punctuation_spacing=False)
     # "drum" must NOT lose "um"; standalone "Um" is removed

@@ -45,6 +45,7 @@ def _phrase_alternation(phrases):
 
 # An ellipsis marks a hesitation pause, not a sentence end ("uh... maybe").
 _ELLIPSIS = re.compile(r"\.{2,}|…")
+_NONSPACE = re.compile(r"\S")
 
 # A filler plus the punctuation stranded around it: lead is the separator it
 # hides behind ("I think, um, ..."), trail is what it drags along ("Um, ..." /
@@ -134,14 +135,17 @@ def _drop_filler(m):
     if lead:
         if hard:
             return hard[-1]
-        if not m.string[m.end():].strip():
+        if not _NONSPACE.search(m.string, m.end()):
             return ""
         if lead[0] == "," and trail.strip() == "," and not _keeps_comma(m):
             return " "
         return lead
-    before = m.string[:m.start()].rstrip()
-    if hard and before and before[-1] not in ".!?…":
-        return hard[-1]
+    if hard:
+        i = m.start() - 1
+        while i >= 0 and m.string[i].isspace():
+            i -= 1
+        if i >= 0 and m.string[i] not in ".!?…":
+            return hard[-1]
     return m.groupdict().get("bos") or ""
 
 
