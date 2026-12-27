@@ -146,6 +146,16 @@ def test_right_as_a_filler_is_still_removed():
     assert app_cleaner().clean("We won, right, and moved on.") == "We won, and moved on."
 
 
+@pytest.mark.parametrize("sentence", [
+    "The battery is rated at 5 Ah.",
+    "It holds 2.5 Ah of charge.",
+    "v2 is faster.",
+    "v10 fixes the issue.",
+])
+def test_battery_capacity_and_version_labels(sentence):
+    assert app_cleaner().clean(sentence) == sentence
+
+
 def test_social_word_outside_a_list_does_not_protect_a_hedge():
     c = app_cleaner()
     assert c.clean("It was, like, my first comment.") == "It was, my first comment."

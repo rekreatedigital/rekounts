@@ -54,6 +54,7 @@ _ELLIPSIS = re.compile(r"\.{2,}|…")
 _FILLER_RX = re.compile(
     r"(?P<lead>[,;:]\s*)?"
     r"(?<!\S)"
+    r"(?!(?<=\d\s)ah\b)"  # battery capacity, e.g. "5 Ah"
     r"(?:" + _phrase_alternation(FILLERS) + r")"
     r"(?P<trail>\s*[.,!?;:…]+)?"
     r"(?!\S)",
@@ -219,7 +220,7 @@ _GLUED_WORDS = re.compile(r"(?<=[^\W\d_])([,;!?])(?=[^\W\d_])")
 _ADDRESS_LIKE = re.compile(r"^www\.|[:@/\\=]|\w\.\w")
 # A first "word" that is really a file, address or identifier: capitalizing it
 # would change what it refers to.
-_IS_NAME_NOT_WORD = re.compile(r"\w[._@\\]\w|://|:\d|\w\(")
+_IS_NAME_NOT_WORD = re.compile(r"\w[._@\\]\w|://|:\d|\w\(|^v\d")
 # Text ending like this has not finished a sentence: an ellipsis, dotted
 # initials (a.m., e.g., U.S., Ph.D.) or an everyday abbreviation. The model's own
 # capital or lowercase letter is then the better evidence, so it is kept. "no."
