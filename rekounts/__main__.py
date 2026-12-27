@@ -960,7 +960,10 @@ def _run():
         # Re-attached on EVERY build, so a transcriber swapped in by a model
         # reload inherits the same live view of the config as the one it
         # replaces — there is no window in which it can run on captured values.
-        _attach_provider(t, "language_provider", language_provider)
+        # Nano remains the English engine until Whisper actually takes over,
+        # including for a recording in progress when the language changed.
+        _attach_provider(t, "language_provider",
+                         (lambda: "en") if models.engine(loaded) == "nano" else language_provider)
         _attach_provider(t, "beam_size_provider", beam_size_provider)
         # The phantom-tail strip reads the SAME "Ignore phantom phrases" switch
         # as the whole-clip filter in the controller, so turning it off turns
@@ -1360,7 +1363,11 @@ def _run():
                     # lie — clear it or a Save back to the previous model
                     # would look like "no change" and never reload.
                     current_model_sig = None
-                    pending.clear("model")
+                    active = controller.transcriber.model_sig[0]
+                    if models.model_for(active, cfg.get("language")) != active:
+                        pending.set("model", "Model unavailable. Nano still uses English.")
+                    else:
+                        pending.clear("model")
                     bridge.notify.emit("Model reload failed: %s" % error)
 
                 reload_gate.commit(generation, failed)

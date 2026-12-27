@@ -143,3 +143,24 @@ def test_superseded_download_does_not_load_or_retain_the_old_engine(switch, monk
     switch.jobs.pop()()
     assert retained == [False]
     assert switch.loads == ["small", "base"]
+
+
+@pytest.mark.parametrize("language", ["tl", "auto"])
+def test_nano_keeps_english_until_a_compatible_model_is_ready(switch, language):
+    switch.installed.add("cohere-nano")
+    switch.cfg["model"] = "cohere-nano"
+    switch.apply()
+    switch.jobs.pop()()
+    nano = switch.controller.transcriber
+    switch.cfg["language"] = language
+    assert switch.apply()
+    assert nano.language_provider() == "en"
+    switch.installed.remove("small")
+    switch.jobs.pop()()
+    assert "English" in switch.pending.message()
+    assert nano.language_provider() == "en"
+    switch.installed.add("small")
+    assert switch.apply()
+    switch.jobs.pop()()
+    assert switch.controller.transcriber.language_provider() == language
+    assert not switch.pending.message()
