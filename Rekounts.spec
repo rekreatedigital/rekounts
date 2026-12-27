@@ -100,6 +100,8 @@ a = Analysis(
         "nvidia", "torch", "triton", "tensorflow", "jax",
         # Dev/test-only or unused at runtime — keep the bundle lean.
         "pytest", "_pytest", "setuptools", "pip",
+        # Never imported by the app, but common on a developer's machine.
+        "PIL", "cryptography",
         "tkinter",
         # Qt modules the app never touches (it uses only QtCore/QtGui/QtWidgets).
         "PySide6.QtQml", "PySide6.QtQuick", "PySide6.Qt3DCore",
