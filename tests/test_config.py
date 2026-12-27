@@ -157,3 +157,17 @@ def test_a_hand_written_keystroke_mode_is_still_honoured(tmp_path):
     assert cfg.get("insertion_mode") == "keystroke"
     # and it survives the backfill that adds every other default around it
     assert cfg.get("model") == DEFAULTS["model"]
+
+
+def test_locked_settings_are_not_replaced_by_defaults(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    path.write_text('{"history_enabled":false,"model":"medium"}')
+    with monkeypatch.context() as mp:
+        def locked(*a, **kw):
+            raise PermissionError("busy")
+        mp.setattr(Path, "read_text", locked)
+        cfg = Config(path)
+    assert not cfg.get("history_enabled")
+    with pytest.raises(OSError):
+        cfg.save()
+    assert Config(path).get("model") == "medium"

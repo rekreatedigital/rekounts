@@ -169,6 +169,7 @@ class Config:
     def __init__(self, path: Path | None = None):
         self.path = Path(path) if path else default_config_path()
         self.warning = None
+        self._unreadable = False
         self.data = self._load()
 
     def _load(self) -> dict:
@@ -179,7 +180,14 @@ class Config:
             if not isinstance(raw, dict):
                 raise ValueError("config root is not an object")
             merged = {**DEFAULTS, **raw}
-        except (FileNotFoundError, ValueError, json.JSONDecodeError, OSError):
+        except FileNotFoundError:
+            raw, merged = {}, dict(DEFAULTS)
+        except OSError:
+            # A temporary lock tells us nothing about the user's privacy choice.
+            self._unreadable = True
+            self.warning = "Cannot read settings. History is off. Restart to reload settings."
+            return dict(DEFAULTS, history_enabled=False)
+        except ValueError:
             # Never silently destroy a config we merely failed to parse: a
             # hand-edit with a stray comma is recoverable, an overwrite is not.
             self._backup_corrupt()
@@ -209,6 +217,8 @@ class Config:
         self.data[key] = value
 
     def save(self):
+        if self._unreadable:
+            raise OSError(self.warning)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(self.path.name + ".tmp")
         try:
