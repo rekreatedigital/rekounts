@@ -7,7 +7,11 @@ hotkey dead for the session with no signal. The watchdog polls OS ground truth
 the logic is exercised here with no real hook and no OS calls. tick() is driven
 directly (the daemon loop just calls it on an interval).
 """
-from rekounts.hotkey_manager import HotkeyWatchdog
+import pytest
+from pynput import keyboard
+
+from rekounts.hotkey_manager import HotkeyManager, HotkeyWatchdog, _InlineDispatcher
+from tests.test_hotkey_manager import SpyListener
 
 
 class Clock:
@@ -72,6 +76,71 @@ def test_a_fast_tap_does_not_trip_the_miss_detector():
     state["active"] = False
     _tick(wd, clock, 1)                 # a single miss
     assert calls["rebuild"] == 0
+
+
+@pytest.fixture
+def manager(monkeypatch):
+    monkeypatch.setattr(keyboard, "Listener", SpyListener)
+    monkeypatch.setattr(HotkeyWatchdog, "start", lambda self: None)
+    clock = Clock()
+    mgr = HotkeyManager("ctrl+win", lambda: None, lambda: None,
+                        dispatcher=_InlineDispatcher(), clock=clock,
+                        key_state=lambda vk: True)
+    mgr.start()
+    yield mgr, clock
+    mgr.stop()
+
+
+@pytest.mark.parametrize("event", ["press", "release"])
+def test_any_hook_event_rules_out_silent_removal_for_the_whole_hold(manager, event):
+    mgr, clock = manager
+    listener = mgr._listener
+    if event == "press":
+        # Windows claims Win is down too, but the hook only saw Ctrl.
+        listener.on_press(keyboard.Key.ctrl)
+    else:
+        _tick(mgr._watchdog, clock)
+        listener.on_release(keyboard.Key.space)
+    assert not mgr._combo.active
+    _tick(mgr._watchdog, clock, 100)
+    assert mgr._listener is listener
+
+
+def test_repeated_silent_episodes_back_off_until_any_event(manager):
+    mgr, clock = manager
+    wd = mgr._watchdog
+
+    def episode(gap):
+        mgr._key_state = lambda vk: False
+        _tick(wd, clock)
+        clock.advance(gap)
+        mgr._key_state = lambda vk: True
+        previous = mgr._listener
+        _tick(wd, clock, 2)
+        return mgr._listener is not previous
+
+    assert episode(0)
+    assert clock.t < 1
+    assert episode(2)
+    assert not episode(2)  # cooldown doubled
+    assert episode(2)
+    assert not episode(4)
+    mgr._listener.on_release(keyboard.Key.space)
+    assert episode(0)  # evidence of recovery resets even a long cooldown
+
+
+def test_an_event_resets_the_cooldown_on_the_next_press(manager):
+    mgr, clock = manager
+    first = mgr._listener
+    _tick(mgr._watchdog, clock, 2)
+    assert mgr._listener is not first
+    second = mgr._listener
+    mgr._key_state = lambda vk: False
+    second.on_press(keyboard.Key.space)
+    _tick(mgr._watchdog, clock)
+    mgr._key_state = lambda vk: True
+    _tick(mgr._watchdog, clock, 2)
+    assert mgr._listener is not second
 
 
 # --- silent hook removal ---------------------------------------------------
