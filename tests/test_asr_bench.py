@@ -138,3 +138,33 @@ def test_configs_from_args_sweeps_the_cross_product():
     assert len(configs) == 8
     assert any(c.model == "small" and c.beam_size == 5 and c.language is None
                for c in configs)
+
+
+def test_the_nano_engine_is_benchmarked_through_the_apps_own_code(monkeypatch):
+    """Same class the app runs, so the numbers are the ones a user would get."""
+    from types import SimpleNamespace
+
+    from rekounts import models, nano_transcriber
+
+    built = []
+
+    class FakeNano:
+        def __init__(self, folder, device, language):
+            built.append((folder, device))
+            self.language = language
+
+        def decode_options(self):
+            return self.language
+
+        def decode_segments(self, audio, options):
+            return [SimpleNamespace(text=f"heard {len(audio)} in {options}")]
+
+    monkeypatch.setattr(models, "ensure_model", lambda name: f"models/{name}")
+    monkeypatch.setattr(nano_transcriber, "NanoTranscriber", FakeNano)
+    model, device, note = asr_bench._build_model(
+        asr_bench.Config(model="cohere-nano", device="cuda"))
+    segments, _ = model.transcribe([0.0] * 5, language="en", beam_size=5, vad_filter=True)
+
+    assert built == [("models/cohere-nano", "cpu")]
+    assert device == "cpu" and "CPU" in note         # asked for a GPU it cannot use
+    assert [s.text for s in segments] == ["heard 5 in en"]

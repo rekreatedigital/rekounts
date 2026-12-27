@@ -11,7 +11,24 @@ and, if you have one, a **GPU**. This is deliberately a *local* app — no cloud
 no account — so it can't match a huge server model, but a good local setup gets
 close for everyday dictation.
 
-**Picking a model.** Bigger models mishear fewer words, especially on accents,
+**If you dictate in English, pick Nano.** `cohere-nano` is a newer kind of model,
+built only for transcription. On 42 minutes of Filipino-accented English it got
+4.6 words in 100 wrong, where `small` and `medium` both got 6.2 — and it is
+several times faster than either. (209 public clips, but only four speakers, so
+treat it as a strong hint rather than a promise;
+[how it was measured](plans/2026-12-27-typos-and-speed.md).) Three things to
+know about it:
+
+- **English only.** With Tagalog or Auto-detect selected the app uses `small` by
+  itself, whatever the Model setting says. If you mix Tagalog and English in one
+  sentence, compare both on your own voice first.
+- **Your Dictionary works on the finished text only.** Whisper gets your words as
+  a hint while it listens; Nano has no such input. Entries with a "sounds like"
+  still correct the text, entries without one do nothing — so fill it in.
+- **It needs about 0.8 GB of memory** while the app runs, against 0.5 GB for
+  `small`.
+
+**Picking a Whisper model.** Bigger ones mishear fewer words, especially on accents,
 names and fast or mumbled speech — but they're much slower on a CPU. Processing
 time below is a fraction of the clip length — so 0.20× means a 10-second
 dictation is ready in ~2 seconds. Measured on a fast CPU (AMD Ryzen 7 7800X3D,
@@ -20,7 +37,8 @@ more than the absolute numbers:
 
 | Model | Relative speed (CPU) | Good for |
 | --- | --- | --- |
-| `base` | ~0.09× (fastest) | old/weak machines, quick notes |
+| `cohere-nano` | ~0.03× (fastest) | English |
+| `base` | ~0.09× | old/weak machines, quick notes |
 | `small` | ~0.20× (**default**) | the everyday sweet spot on CPU |
 | `medium` | ~0.6–0.7× | more accuracy when you'll wait a beat |
 | `distil-large-v3` | ~0.8× CPU | near top accuracy, better on a GPU |
@@ -54,7 +72,7 @@ accurate option and among the fastest** (turbo and distil have far fewer decoder
 layers than `large-v3`). So if you have a working NVIDIA GPU, there's little
 reason not to run `large-v3-turbo`.
 
-> **Availability note:** the in-app Model list currently offers `base`, `small`
+> **Availability note:** the in-app Model list currently offers Nano, `base`, `small`
 > and `medium`. The two large models are benchmarked here but not yet published
 > to the app's release host — they'll appear in the dropdown the moment they
 > are. Until then `tools/asr_bench.py` can still run them for measurement.
@@ -92,7 +110,8 @@ sees — if accuracy is poor, try your plain hardware mic.
 **What the Dictionary is (and isn't).** The Dictionary in the Hub is
 *personalization*, not the accuracy engine. It biases recognition toward names
 and jargon you add (your app's product names, colleagues' names, acronyms) so
-the model spells them your way. It won't fix general mishearing — that's the
+the model spells them your way, and swaps a "sounds like" for the right word
+afterwards. It won't fix general mishearing — that's the
 model's job. Use it for the handful of words it keeps getting wrong.
 
 **Coming later.** A local AI cleanup pass (grammar/punctuation polish, all

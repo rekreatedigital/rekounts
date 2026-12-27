@@ -3,8 +3,8 @@
 WHY THIS EXISTS
 ---------------
 Rekounts's transcription quality on accented, natural speech is the product
-of two things we can actually change locally: the *model* (base/small/medium/
-distil-large-v3/large-v3-turbo) and the *decode parameters* (beam size, VAD,
+of two things we can actually change locally: the *model* (cohere-nano/base/small/
+medium/distil-large-v3/large-v3-turbo) and the *decode parameters* (beam size, VAD,
 language pinning, temperature). Every claim in a PR that touches those knobs
 must be backed by numbers, not vibes. This harness produces those numbers:
 word error rate (WER) for accuracy and real-time factor (RTF) for latency,
@@ -41,6 +41,10 @@ RUN IT
     # sweep specific models
     .venv\\Scripts\\python.exe tools\\asr_bench.py --data my_clips ^
         --models base small medium distil-large-v3
+
+    # the two that matter most for English: is Nano better on YOUR voice?
+    .venv\\Scripts\\python.exe tools\\asr_bench.py --data my_clips ^
+        --models cohere-nano small
 
     # sweep a decode parameter (default language pin is en; try auto)
     .venv\\Scripts\\python.exe tools\\asr_bench.py --data my_clips ^
@@ -208,6 +212,21 @@ def _resolve_model_id(model: str) -> str:
         return model
 
 
+class _Nano:
+    """The app's own Nano engine behind the one method this harness calls. The
+    Whisper decode parameters mean nothing to it and are ignored."""
+
+    def __init__(self, name: str):
+        from rekounts import models, nano_transcriber
+        self._engine = nano_transcriber.NanoTranscriber(
+            str(models.ensure_model(name)), "cpu", "en")
+
+    def transcribe(self, audio, language="en", **_whisper_parameters):
+        self._engine.language = language
+        return self._engine.decode_segments(
+            audio, self._engine.decode_options()), None
+
+
 def _build_model(cfg: Config):
     """Load a WhisperModel for cfg, honouring the CPU-fallback contract.
 
@@ -215,6 +234,11 @@ def _build_model(cfg: Config):
     initialise falls back to CPU with a note, exactly like the app does, so the
     bench never dies on a machine without a working GPU.
     """
+    from rekounts import models
+    if models.engine(cfg.model) == "nano":
+        return (_Nano(cfg.model), "cpu",
+                "this model runs on the CPU" if cfg.device == "cuda" else "")
+
     import numpy as np
     from faster_whisper import WhisperModel
     model_id = _resolve_model_id(cfg.model)

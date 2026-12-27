@@ -6,7 +6,7 @@ leaves your machine — see [docs/privacy.md](docs/privacy.md) for the full
 accounting, including the few network touchpoints that do exist.
 
 - **Language / runtime:** Python 3.11+ (developed on 3.12)
-- **Speech:** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CTranslate2), CPU by default
+- **Speech:** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CTranslate2), CPU by default; optionally Cohere Transcribe 2.0 Nano on ONNX Runtime, for English
 - **UI:** PySide6 (Qt) — tray icon, a monochrome dictation pill, a settings window, and the Hub
 - **Storage:** stdlib `sqlite3` (`history.db`) + a JSON config file
 - **Input/output:** `sounddevice` (mic capture), `pynput` (global hotkey), native Win32 via `ctypes` + `pywin32` (clipboard/paste/keystrokes)
@@ -21,6 +21,10 @@ the frozen `Rekounts.exe` runs the same file.
 > **before** the Whisper model, the process hard-crashes with a native access
 > violation. `__main__.py` therefore loads the model first, then imports Qt
 > inside `_run()`. Any packaging/build change must preserve this order.
+>
+> ONNX Runtime has the mirror-image problem: on Windows it cannot be loaded any
+> more once Qt is in. Either engine can be picked while the app is running, so
+> `load_native_libraries()` brings in both before Qt, whichever one is in use.
 >
 > The same class of collision bites the PyInstaller build from a different
 > angle: PyInstaller collects two *different* versions of `msvcp140.dll` (one
@@ -73,7 +77,8 @@ already in flight, which could then never be stopped by the hotkey), rebuilds
 `TextCleaner`/`TextInserter`, updates the controller's flags, and sets
 `language`/`beam_size` straight on the transcriber
 (both are read per `transcribe()` call, so they are live). Only a change of
-model **name or device** triggers a reload, which happens on a background thread
+`wanted_model()` — model **name, device**, or a **language** the loaded model
+does not know — triggers a reload, which happens on a background thread
 with a "Loading model… / Model ready" notice. The recorder needs nothing: it
 re-resolves its device through a `device_provider` callback on each `start()`.
 
@@ -87,12 +92,15 @@ This replaced the old restart-on-save, which raced the single-instance mutex.
 | `__main__.py` | Entry point, logging, single-instance mutex, wiring, live-apply, Qt event loop |
 | `config.py` | `Config` + `DEFAULTS`; loads/saves `config.json`, backfills missing keys, recovers from corruption, migrates the legacy `ptt_hotkey` into the unified `hotkey` |
 | `controller.py` | `AppController` — orchestrates recording, background preparation and final delivery; drives the state machine; emits `on_state` / `on_result` |
-| `incremental.py` | One background worker per dictation; cuts at confirmed pauses after about 15 seconds, retains raw segment evidence, and finishes only the remaining audio on stop. No partial insertion or disk I/O |
+| `incremental.py` | One background worker per dictation; prepares finished stretches while you talk and decodes only the rest on stop. Whisper is cut at confirmed pauses after about 15 seconds; an engine with `overlap_samples` can be cut anywhere, every 20 seconds. No partial insertion or disk I/O |
 | `state_machine.py` | `StateMachine` over `IDLE → RECORDING → PROCESSING → IDLE` (rejects illegal transitions) |
 | `audio_recorder.py` | `AudioRecorder` — 16 kHz mono capture via `sounddevice`; optional pre-roll ring buffer; live level |
 | `audio_utils.py` | `rms_level`, `normalize_gain` — pure-numpy audio helpers (gain-boost quiet mics) |
 | `device_utils.py` | `list_microphones()` — the canonical mic list (one entry per endpoint, full names, DirectSound-only); resolve a saved mic **name** → device index; RMS thresholds for the mic Test button |
 | `transcriber.py` | `Transcriber` — wraps faster-whisper; CPU/CUDA selection, offline-first model loads, dictionary hotwords, warm-up, a model lock so a background warm-up can't race a transcription, and the silence-hallucination phrase set |
+| `nano_transcriber.py` | `NanoTranscriber` — the `Transcriber` contract on the Nano model: overlapping pieces, the join between two texts, silence shortening |
+| `nano_model.py` | `NanoModel` — one window of up to 30 s through ONNX Runtime: log-mel features, prompt, greedy decoding |
+| `models.py` | The model manifest (files, sizes, SHA256, engine, languages) and the verified, resumable download from the project's own release host |
 | `text_cleaner.py` | `TextCleaner` — strip fillers, capitalize, fix punctuation spacing, collapse stutters |
 | `text_inserter.py` | `TextInserter` — paste insertion behind a Win32/macOS backend; native clipboard save/restore across all formats, modifier-release wait, elevation (UIPI) and focus-change guards; returns an `InsertResult` outcome. A keystroke path still exists but is **config-file-only** (`insertion_mode` + `long_text_via_paste`, neither in Settings) — synthesized VK_PACKET events corrupt text in WinUI/XAML apps at any length, so it is reserved for apps that ignore Ctrl+V |
 | `hotkey_manager.py` | `HotkeyManager` — one global hotkey, three gestures (`TapHoldGesture` + `_Combo`); the hotkey-string parser/validator; a `_ThreadedDispatcher` that keeps the OS hook thread free, and a `HotkeyWatchdog` that rebuilds a silently-dead hook / heals a stuck combo |

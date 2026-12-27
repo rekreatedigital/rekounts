@@ -141,6 +141,9 @@ delete it whenever you like. The full detail, checked against the source, is in
   ignore `Ctrl+V`, which is how Rekounts inserts text. There are two
   hand-edited settings for them: see
   **[if your app ignores Ctrl+V](docs/settings.md#if-your-app-ignores-ctrlv)**.
+- **It mishears you in English** → switch the speech model to **Nano** in
+  Settings. For names it keeps getting wrong, add them to the Dictionary with a
+  "sounds like".
 - **Tagalog is rough** → switch the speech model to `medium` in Settings.
 
 Still stuck? Right-click the tray icon → **Send Feedback…**. It shows you
@@ -173,7 +176,8 @@ GPL-3.0 — see [LICENSE](LICENSE). Free software: use it, read it, change it,
 share it. If you distribute a modified version, it stays free too.
 
 The speech models are Whisper, released by OpenAI under the MIT licence and
-converted by SYSTRAN — details and attribution in
+converted by SYSTRAN, and Cohere Transcribe 2.0 Nano, released by Cohere under
+Apache-2.0 and converted by Ilya Stupakov — details and attribution in
 [docs/model-license.md](docs/model-license.md). "Rekounts" and the logo are
 covered separately in [TRADEMARKS.md](TRADEMARKS.md).
 
