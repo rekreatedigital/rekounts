@@ -398,22 +398,42 @@ def test_a_mouse_click_in_a_pause_does_not_bring_the_silence_back():
 
 
 @pytest.mark.parametrize("click", [0, -1])
-def test_a_click_cannot_hide_a_soft_phrase_in_the_same_pause(click):
+@pytest.mark.parametrize("alone", [True, False])
+def test_a_click_cannot_hide_a_soft_phrase_beside_it(click, alone):
     # The click is a thousand times louder than the voice. If it decided how far
-    # the pause is turned up, the voice would stay too soft for the detector.
-    gap = talk((.6, .00001), (1, .001), (.6, .00001))
-    gap[click] = 1
+    # the sound is turned up, the voice would stay too soft for the detector.
+    # `alone` is the everyday case: a hotkey that clicks, and a short answer.
+    soft = talk((.6, .00001), (1, .001), (.6, .00001))
+    soft[click] = 1
+    loud = talk((2, .1))[:0 if alone else None]
+    audio = np.concatenate((loud, soft, loud))
+
+    def detect(sound, **_):
+        if len(sound) > len(soft):
+            return [{"start": 0, "end": len(loud)},
+                    {"start": len(loud) + len(soft), "end": len(sound)}]
+        if np.std(sound[RATE:int(1.5 * RATE)]) < .02:
+            return []
+        return [{"start": 0, "end": len(sound)}]
+
+    np.testing.assert_array_equal(speech_only(audio, vad=detect), audio)
+
+
+def test_ignoring_a_click_does_not_ignore_a_short_answer_in_a_long_pause():
+    # A share of a 20 second pause would be longer than the whole answer.
     loud = talk((2, .1))
-    audio = np.concatenate((loud, gap, loud))
+    gap = talk((10, 0), (.15, .001), (9.85, 0))
+    gap[0] = 1
+    answer = {"start": 10 * RATE, "end": 10 * RATE + 2400}
 
     def detect(sound, **_):
         if len(sound) > len(gap):
             return [{"start": 0, "end": len(loud)},
                     {"start": len(loud) + len(gap), "end": len(sound)}]
-        assert np.std(sound[RATE:int(1.5 * RATE)]) > .02, "still too soft to hear"
-        return [{"start": 0, "end": len(sound)}]
+        return [answer] if np.std(sound[answer["start"]:answer["end"]]) > .01 else []
 
-    np.testing.assert_array_equal(speech_only(audio, vad=detect), audio)
+    kept = speech_only(np.concatenate((loud, gap, loud)), vad=detect)
+    assert len(kept) == 2 * len(loud) + 2400
 
 
 def test_an_even_pause_is_not_checked_twice():
@@ -625,7 +645,7 @@ def test_the_detector_alone_cannot_take_a_word_away(monkeypatch):
     monkeypatch.setattr(nano_transcriber, "speech_only", never)
     monkeypatch.setattr(nano_transcriber, "_nobody_speaks", never)
     room = np.zeros(3 * RATE, dtype="float32")
-    assert engine(EmptyRoom(1e-7)).transcribe(room) == "Okay."
+    assert engine(EmptyRoom(1e-5)).transcribe(room) == "Okay."
 
 
 def test_the_models_doubt_alone_cannot_take_a_word_away():
@@ -676,3 +696,32 @@ def test_detector_gets_finite_audio_even_when_one_mic_sample_is_bad(monkeypatch,
                         lambda a: a if np.isfinite(a).all() else a[:0])
     assert engine(EmptyRoom(.0001)).transcribe(audio) == "Okay."
     assert not np.isfinite(audio[1000])
+
+
+def test_a_loud_overlap_cannot_hide_a_soft_answer_after_a_long_pause():
+    class LoudestWins:
+        def transcribe(self, audio, *args, **kwargs):
+            return ("Time it." if audio.max() > .1 else "Yes."), 1e-8
+
+    trans = engine(LoudestWins())
+    audio = talk((4, .2), (10, 0), (.4, .001), (9.6, 0))
+    options = trans.decode_options()
+    segments = trans.decode_segments(
+        audio, options, previous=Segment("Time it."), lead=OVERLAP_SAMPLES)
+    assert trans.finalize_segments(segments, options) == "Time it. Yes."
+
+
+def test_an_answer_as_loud_as_before_keeps_its_overlap():
+    # Only the overlap tells the model what a word cut in half used to be.
+    heard = []
+
+    class Records:
+        def transcribe(self, audio, *args, **kwargs):
+            heard.append(len(audio))
+            return "Time it. Yes.", 1e-8
+
+    trans = engine(Records())
+    audio = talk((4, .2), (10, 0), (.4, .1), (9.6, 0))
+    trans.decode_segments(audio, trans.decode_options(),
+                          previous=Segment("Time it."), lead=OVERLAP_SAMPLES)
+    assert heard[0] > OVERLAP_SAMPLES

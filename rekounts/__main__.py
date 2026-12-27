@@ -337,8 +337,13 @@ def load_native_libraries():
     that arrives after it can fail to load or crash the process. The other engine
     may be picked in Settings at any time, long after Qt is up, so both go first.
     """
-    import onnxruntime  # noqa: F401
-    from faster_whisper import vad  # noqa: F401  (brings ctranslate2 along)
+    try:
+        import onnxruntime  # noqa: F401
+        from faster_whisper import vad  # noqa: F401  (brings ctranslate2 along)
+    except (ImportError, OSError):
+        # Loading a model will say so where the user can see it. Dying here,
+        # before there is a window, would look like an app that does nothing.
+        log.exception("a speech library does not load on this computer")
 
 
 class PendingApplies:
@@ -1381,7 +1386,7 @@ def _run():
                     current_model_sig = None
                     active = controller.transcriber.model_sig[0]
                     if models.model_for(active, cfg.get("language")) != active:
-                        pending.set("model", "Model unavailable. Nano still uses English.")
+                        pending.set("model", "No model for this language. Nano keeps writing English.")
                     else:
                         pending.clear("model")
                     bridge.notify.emit("Model reload failed: %s" % error)
@@ -1397,7 +1402,7 @@ def _run():
                 if models.model_for(loaded, cfg.get("language")) != loaded:
                     current_model_sig = None
                     pending.clear("model")
-                    bridge.notify.emit("Model unavailable for the selected language.")
+                    bridge.notify.emit("No installed model knows this language.")
                     return
                 controller.transcriber = new_trans
                 current_model_sig = new_trans.model_sig

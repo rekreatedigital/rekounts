@@ -558,3 +558,11 @@ def test_the_diagnostics_sentence_matches_the_real_delivery():
                                      cfg["long_text_via_paste"])
         says_typed = "types literally" in sentence
         assert says_typed is (outcome == InsertResult.TYPED), (cfg, sentence)
+
+
+def test_a_speech_library_that_does_not_load_is_not_a_dead_app(monkeypatch, caplog):
+    # Before there is a window nobody would see why. The model load that follows
+    # reports the same problem in the startup error dialog, or falls back.
+    monkeypatch.setitem(sys.modules, "onnxruntime", None)
+    app_main.load_native_libraries()
+    assert "does not load" in caplog.text

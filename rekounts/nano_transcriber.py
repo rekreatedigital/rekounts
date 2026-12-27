@@ -51,11 +51,11 @@ _PADDING_MS = 400
 _QUIET_SHARE = 0.25
 
 # Given nothing but room noise this model writes "Okay." or "Thank you." more
-# often than not, and it sounds sure of itself. It still gives itself away: the
-# chance it saw for "nobody spoke" was 0.00003 to 0.008 in 57 of those cases and
-# at most 0.00002 for 80 real one-word answers. That alone would be a thin line,
-# so the silence detector has to agree before a word is dropped.
-_MAYBE_NOBODY = 1e-5
+# often than not, and it sounds sure of itself. It gives itself away by the chance
+# it saw for "nobody spoke": at least this much in 32 of 33 such cases. But 15 of
+# 161 real short utterances, spoken softly or beside a loud key click, got there
+# too, so the silence detector has to agree before a word is dropped.
+_MAYBE_NOBODY = 5e-5
 
 
 @dataclass(frozen=True)
@@ -88,17 +88,17 @@ def speech_only(audio, vad=None):
                    speech_pad_ms=_PADDING_MS)
 
     spans = heard(audio)
-    if not spans:
-        return audio[:0]
     parts, end = [], 0
     for span in [*spans, {"start": len(audio), "end": len(audio)}]:
         gap = audio[end:span["start"]]
         if _holds_a_sound(gap):
-            # Beside loud speech the detector misses softly spoken words. Asked
-            # about the gap alone, turned up, it hears them - and still tells
-            # them from a mouse click, which a volume check cannot. The click
-            # must not decide how far it is turned up, though.
-            peak = np.percentile(np.abs(gap), 99)
+            # Beside something loud the detector misses softly spoken words.
+            # Asked about the gap alone, turned up, it hears them - and still
+            # tells them from a mouse click, which a volume check cannot. The
+            # click must not decide how far it is turned up, though: the loudest
+            # ten milliseconds do not count.
+            tenth = -(SAMPLE_RATE // 100 + 1)
+            peak = np.partition(np.abs(gap), tenth)[tenth]
             louder = normalize_gain(np.clip(gap, -peak, peak))
             parts += [gap[s["start"]:s["end"]] for s in heard(louder)]
         parts.append(audio[span["start"]:span["end"]])
@@ -287,6 +287,12 @@ class NanoTranscriber(Transcriber):
                 # to judge it, without the overlap: speech in there would make
                 # it sure of whatever it writes for the silence after it.
                 return before[:0] if repeats else before, speech
+            if (repeats and len(before) and len(heard) < len(speech)
+                    and np.abs(heard).max() < _QUIET_SHARE * np.abs(before).max()):
+                # A soft answer after a long pause, right behind loud speech:
+                # the model may write only the loud part. That would look like
+                # a perfect join and lose the answer.
+                return before[:0], heard
             # Nobody speaking in the overlap means nothing repeats. But if its
             # words were never written, all of it is still needed.
             return speech_only(before) if repeats else before, heard
