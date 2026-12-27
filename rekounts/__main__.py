@@ -886,6 +886,8 @@ def _run():
     # notifications would otherwise have nowhere to go. Buffered here, replayed
     # the moment the tray attaches.
     notices = NotificationBuffer()
+    if cfg.warning:
+        notices.deliver(cfg.warning)
 
     # Dictionary providers are wired into every Transcriber/TextCleaner built
     # below. They read the History, which needs Qt-free construction — History

@@ -168,6 +168,7 @@ def default_config_path() -> Path:
 class Config:
     def __init__(self, path: Path | None = None):
         self.path = Path(path) if path else default_config_path()
+        self.warning = None
         self.data = self._load()
 
     def _load(self) -> dict:
@@ -182,15 +183,15 @@ class Config:
             # Never silently destroy a config we merely failed to parse: a
             # hand-edit with a stray comma is recoverable, an overwrite is not.
             self._backup_corrupt()
-            merged = dict(DEFAULTS)
-            self.data = merged
-            self.save()
-            return merged
+            raw, merged = {}, dict(DEFAULTS)
         _migrate_hotkey(raw, merged)
         # backfill any missing keys (and migrations) and persist if changed
         if merged != raw:
             self.data = merged
-            self.save()
+            try:
+                self.save()
+            except OSError:
+                self.warning = "Could not save settings. Check disk space and folder permissions."
         return merged
 
     def _backup_corrupt(self):

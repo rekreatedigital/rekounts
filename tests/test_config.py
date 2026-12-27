@@ -59,6 +59,17 @@ def test_corrupt_file_recovers_to_defaults(tmp_path):
     assert json.loads(p.read_text(encoding="utf-8"))["model"] == DEFAULTS["model"]
 
 
+def test_read_only_backfill_still_loads_user_settings(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    path.write_text('{"history_enabled":false,"model":"medium"}')
+    def read_only(self):
+        raise PermissionError("read only")
+    monkeypatch.setattr(Config, "save", read_only)
+    cfg = Config(path)
+    assert cfg.get("model") == "medium"
+    assert not cfg.get("history_enabled")
+
+
 def test_unknown_key_backfilled_from_defaults(tmp_path):
     p = tmp_path / "config.json"
     p.write_text(json.dumps({"model": "medium"}), encoding="utf-8")
