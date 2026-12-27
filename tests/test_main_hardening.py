@@ -9,6 +9,7 @@ import faulthandler
 import logging
 import sys
 import threading
+import types
 
 import pytest
 
@@ -558,6 +559,21 @@ def test_the_diagnostics_sentence_matches_the_real_delivery():
                                      cfg["long_text_via_paste"])
         says_typed = "types literally" in sentence
         assert says_typed is (outcome == InsertResult.TYPED), (cfg, sentence)
+
+
+def test_the_speech_runtime_may_not_report_how_it_is_used(monkeypatch):
+    # Microsoft's official Windows builds have usage events switched ON: five
+    # short dictations handed 1,863 of them to Windows' own diagnostics.
+    # Rekounts promises no telemetry.
+    calls = []
+    runtime = types.ModuleType("onnxruntime")
+    runtime.disable_telemetry_events = lambda: calls.append("off")
+    whisper = types.ModuleType("faster_whisper")
+    whisper.vad = object()
+    monkeypatch.setitem(sys.modules, "onnxruntime", runtime)
+    monkeypatch.setitem(sys.modules, "faster_whisper", whisper)
+    app_main.load_native_libraries()
+    assert calls == ["off"]
 
 
 def test_a_speech_library_that_does_not_load_is_not_a_dead_app(monkeypatch, caplog):

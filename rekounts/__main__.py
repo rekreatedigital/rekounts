@@ -338,7 +338,10 @@ def load_native_libraries():
     may be picked in Settings at any time, long after Qt is up, so both go first.
     """
     try:
-        import onnxruntime  # noqa: F401
+        import onnxruntime
+        # Microsoft's builds report how they are used to Windows, which may pass
+        # it on. Off before the first model loads: Rekounts promises no telemetry.
+        onnxruntime.disable_telemetry_events()
         from faster_whisper import vad  # noqa: F401  (brings ctranslate2 along)
     except (ImportError, OSError):
         # Loading a model will say so where the user can see it. Dying here,
