@@ -923,7 +923,8 @@ def _run():
             # A config naming a model we cannot serve (hand-edited, or one that
             # left the manifest) must not be a dead app — fall back to the
             # default and say so.
-            loaded = DEFAULTS["model"]
+            loaded = pick_installed_fallback(
+                name, DEFAULTS["model"], language=cfg.get("language")) or DEFAULTS["model"]
             log.warning("model %r is not available; falling back to %r",
                         name, loaded)
             notify("Model %r is not available — using %s instead." % (name, loaded))
