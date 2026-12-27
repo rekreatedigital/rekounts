@@ -209,8 +209,10 @@ def _write_log(text):
     return path
 
 
-def test_a_missing_log_is_not_an_error():
-    # APPDATA is a throwaway directory for the whole suite (tests/conftest.py).
+def test_a_missing_log_is_not_an_error(tmp_path, monkeypatch):
+    # A directory of its own: any other test may have written a log by now.
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
     assert feedback.log_tail() == ""
 
 
