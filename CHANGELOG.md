@@ -69,6 +69,42 @@ version it puts one into none.
 - A very long dictation full of short sentences no longer spends seconds in the
   cleanup step.
 
+### Nothing you said gets lost
+
+- **Talk on whenever you like.** Pressing the hotkey while the last text was
+  still being written was ignored without a sign, and everything you said in that
+  hold was lost. The next recording now starts at once, and the texts arrive in
+  the order you said them.
+- **A copied number no longer closes the app.** With a phone number or a single
+  digit on the clipboard, Rekounts vanished after the next dictation; a copied
+  code or amount was gone from the clipboard. Files you had copied were lost as
+  well. Everything is now given back exactly as it was.
+- **Quitting saves the last dictation** instead of dropping it.
+- With **Save dictation history** off and no text field in focus, the app said
+  the text was in History. It was nowhere. It now opens in a window to copy from.
+- A damaged History no longer stops Rekounts from starting. The old file is kept,
+  and a new History starts beside it.
+- With a damaged settings file, History stays off until you turn it back on. It
+  used to come back on by itself, even for people who had switched it off.
+- The Scratchpad no longer replaces a note it could not read with an empty one.
+
+### Privacy and safety
+
+- Your dictations stay out of the Windows clipboard history (`Win+V`).
+- Deleted dictations and dictionary words are really gone from the file.
+- The usage reports of Microsoft's speech library are switched off. See
+  [Privacy](docs/privacy.md#your-audio).
+- History and Dictionary show `<` and `>` as you said them, and clicking an
+  update notice can only open this project's own page.
+- Invisible control characters never reach a text field, where a line break could
+  send a message half finished.
+
+### Speed
+
+- Correcting a long dictation with a very large dictionary took 16 seconds for
+  10,000 words and 2,000 entries. It takes 0.1.
+- An hour of talking needs about 220 MB less memory at the end.
+
 ### Freezes, microphones and the hotkey
 
 - Fixed a freeze: pressing the hotkey in the same instant a recording ended some

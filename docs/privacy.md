@@ -12,8 +12,18 @@ Everything below was checked against the source, not aspirational.
 **Your recordings are never written to disk.** Audio lives in memory as a NumPy
 buffer while you hold the hotkey, is handed straight to the local speech model,
 and is dropped when the recording ends. There is no `.wav` file, no temp file,
-no upload, and no "improve the product" telemetry — the app contains no
+no upload, and no "improve the product" telemetry — Rekounts contains no
 analytics code of any kind.
+
+One library it is built on does. On Windows, Microsoft's ONNX Runtime, which
+runs the speech models, tells the operating system how it is being used, and
+[Windows may pass that on to Microsoft](https://github.com/microsoft/onnxruntime/blob/main/docs/Privacy.md)
+depending on your diagnostics settings. Rekounts switches this off before it
+loads a model. Four short notes remain that the library hands to Windows while it
+is starting, before there is anything to switch: its version and the name of your
+graphics card and driver. They never contain anything you said. (Versions up to
+0.4.4 left it on. It reported model file names, timings and your processor, also
+without any words or sound.)
 
 For longer dictations, completed sections are transcribed locally while you
 speak. Prepared text stays in memory until you finish. Cancel discards it;
@@ -35,6 +45,7 @@ Everything lives in `%APPDATA%\Rekounts` (on macOS:
 | --- | --- |
 | `config.json` | Your settings: hotkey, microphone name, model, language, cleanup toggles, insertion mode, and the local display name / avatar path if you set them. Plain JSON — open it, read it, edit it. |
 | `history.db` | A SQLite database of your dictations: the raw transcript, the cleaned text, a UTC timestamp, how long you spoke, the word count, and whether the text was successfully inserted. Also holds your Dictionary entries. |
+| `history-damaged-….db` | Only there if `history.db` was ever damaged: the old file, kept in case something in it can be saved, while a new History starts. **Clear all** does not reach it, so delete it when you no longer need it. |
 | `logs\rekounts.log` | A rotating diagnostic log (max 1 MB, 3 backups). It records startup, model loading, errors, and audio *durations* — **not** your transcripts. |
 | `logs\rekounts-crash.log` | Empty unless the app has crashed hard enough to take the whole process down. It holds the native stack trace of that crash and nothing else — no text, no audio, no settings. Delete it whenever you like. |
 | `scratchpad.json` | **Your Scratchpad note**, saved automatically. See [The Scratchpad](#the-scratchpad) below — this one holds text you wrote or dictated, and it is not covered by the dictation-history switch. |
@@ -87,11 +98,16 @@ your Windows user profile can read these files, exactly like your documents.
 
 - **Clear it:** Hub → **Dictation** → **Clear all** (also available in
   Settings → Data & Privacy), or delete entries one at a time. You can also
-  just delete `history.db`.
+  just delete `history.db`. Deleted means gone: the words are overwritten in the
+  file, not just hidden from the list. (Up to 0.4.4 they could still be read in
+  the file with a text editor; the first start of a newer version wipes those
+  too.)
 - **Never record it:** turn **Save dictation history** off in Settings →
   Data & Privacy — it takes effect on your very next dictation, no restart.
   (`"history_enabled": false` in `config.json` is the same switch.) With it
-  off, `History.add()` does nothing — no rows are written at all.
+  off, `History.add()` does nothing — no rows are written at all. If a dictation
+  then finds no text field to go to, it opens in a small window for you to copy,
+  and is gone when you close that.
 
 **This switch covers `history.db` and nothing else.** In particular it does not
 cover the Scratchpad: if you have written or dictated into the note, that text is
@@ -231,6 +247,10 @@ in that fraction of a second, the app notices and leaves your new clipboard
 alone rather than overwriting it. That borrow-and-return is the only time
 Rekounts touches your clipboard; a dictation it could not deliver is left in
 your History, never parked on the clipboard.
+
+Windows can keep a [clipboard history](https://learn.microsoft.com/windows/win32/dataxchg/clipboard-formats#cloud-clipboard-and-clipboard-history-formats)
+(`Win+V`) and copy it to your other devices. Rekounts marks your dictations as
+private, so Windows leaves them out of both.
 
 There is a keystroke mode that types the characters instead and never touches
 the clipboard at all, but it is no longer offered in Settings — it garbles text
