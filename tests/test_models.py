@@ -108,8 +108,8 @@ def test_real_manifest_entries_are_complete_and_well_formed():
     assert models.MANIFEST, "manifest must not be empty"
     for name, spec in models.MANIFEST.items():
         assert spec["upstream"], f"{name} has no upstream provenance"
-        assert set(spec["files"]) == set(models.MODEL_FILENAMES), (
-            f"{name} must carry exactly the four CT2 files")
+        assert set(spec["files"]) == set(models.ENGINE_FILES[models.engine(name)]), (
+            f"{name} must carry exactly the files its engine opens")
         for filename, meta in spec["files"].items():
             assert meta["size"] > 0
             assert len(meta["sha256"]) == 64, f"{name}/{filename} bad hash length"
@@ -128,6 +128,29 @@ def test_every_download_url_points_at_our_host_and_never_hugging_face():
 def test_manifest_has_the_models_the_config_defaults_reference():
     from rekounts.config import DEFAULTS
     assert DEFAULTS["model"] in models.MANIFEST
+    assert models.ANY_LANGUAGE_MODEL in models.MANIFEST
+
+
+def test_the_nano_files_are_the_ones_its_engine_opens():
+    from rekounts import nano_model
+    assert set(models.ENGINE_FILES["nano"]) == {
+        nano_model.CONFIG_FILE, nano_model.VOCAB_FILE,
+        nano_model.ENCODER_FILE, nano_model.DECODER_FILE}
+
+
+def test_a_model_is_only_used_for_the_languages_it_knows():
+    # Nano writes confident nonsense for a language it was never taught, so any
+    # other language - and "work it out", which may be one - goes to Whisper.
+    assert models.model_for("cohere-nano", "en") == "cohere-nano"
+    assert models.model_for("cohere-nano", "tl") == models.ANY_LANGUAGE_MODEL
+    assert models.model_for("cohere-nano", "auto") == models.ANY_LANGUAGE_MODEL
+
+
+@pytest.mark.parametrize("language", ["en", "tl", "auto"])
+@pytest.mark.parametrize("name", ["base", "small", "medium", "D:/my/own/model"])
+def test_whisper_and_custom_models_are_used_for_every_language(name, language):
+    assert models.model_for(name, language) == name
+    assert models.engine(name) == "whisper"
 
 
 def test_human_size_reads_naturally():
@@ -276,6 +299,21 @@ def test_an_existing_hugging_face_cache_is_reused_not_redownloaded(
 
     assert models.is_installed("testmodel", root)
     assert (path / "model.bin").read_bytes() == BLOBS["model.bin"]
+    assert served["urls"] == [], "migration must not download anything"
+
+
+def test_a_model_with_other_files_is_reused_from_the_cache_too(
+        tmp_path, served, monkeypatch):
+    blobs = {"encoder.onnx": b"ENCODER" * 50, "vocab.txt": b"a 0\nb 1\n"}
+    spec = {**_spec_for(blobs), "engine": "nano"}
+    monkeypatch.setattr(models, "MANIFEST", {"testmodel": spec})
+    cache = tmp_path / "hfcache"
+    _build_fake_hf_cache(cache, spec["upstream"], blobs)
+    monkeypatch.setattr(models, "hf_cache_dir", lambda: cache)
+
+    path = models.ensure_model("testmodel", root=tmp_path / "models")
+
+    assert {n: (path / n).read_bytes() for n in blobs} == blobs
     assert served["urls"] == [], "migration must not download anything"
 
 

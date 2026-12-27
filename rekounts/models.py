@@ -13,9 +13,10 @@ accuracy): that side decides WHICH models ship by adding entries here; this side
 owns the delivery mechanism that reads them. Adding a model is one manifest entry
 plus one `scripts/publish_models.py <name>` run.
 
-The files are Systran's MIT-licensed CTranslate2 conversions of OpenAI's
-(MIT-licensed) Whisper weights; the license notice travels with every release
-(see scripts/publish_models.py and docs/model-license.md).
+The Whisper files are Systran's MIT-licensed CTranslate2 conversions of OpenAI's
+(MIT-licensed) weights, the Nano files an ONNX conversion of Cohere's (Apache-2.0)
+model; the license notices travel with every release (see
+scripts/publish_models.py and docs/model-license.md).
 
 Deliberately dependency-free (stdlib only, no faster-whisper / huggingface_hub
 import) so it is cheap to unit-test and can run before Qt at startup.
@@ -46,17 +47,36 @@ MODEL_HOST = "https://github.com/rekreatedigital/rekounts-models/releases/downlo
 # model can ship in its own release) via a "tag" key in its manifest entry.
 DEFAULT_RELEASE_TAG = "models-v1"
 
-# Every faster-whisper CTranslate2 model is exactly these four files. Kept as a
-# module constant because it is the same for every model and drives both install
-# verification and the publish script.
-MODEL_FILENAMES = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
+# The files each engine opens. "whisper" (faster-whisper on CTranslate2) is the
+# engine of every model that does not name one, including a folder of the user's own.
+ENGINE_FILES = {
+    "whisper": ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt"),
+    "nano": ("config.json", "decoder-model.int8.onnx", "encoder-model.int8.onnx",
+             "vocab.txt"),
+}
+
+# Takes over for every language a more specialised model does not know.
+ANY_LANGUAGE_MODEL = "small"
 
 
 # name -> spec. `upstream` is the Hugging Face repo the files are converted from
 # (provenance + used by the migration path and the publish script; NOT contacted
 # by the app). `files` carries the exact size and SHA256 of each asset so a
-# download is verified byte-for-byte before it is trusted.
+# download is verified byte-for-byte before it is trusted. `languages` limits a
+# model to what it was taught AND what we have measured; see model_for().
 MANIFEST = {
+    "cohere-nano": {
+        "upstream": "istupakov/cohere-transcribe-2.0-nano-onnx",
+        "tag": "models-nano-v1",
+        "engine": "nano",
+        "languages": ("en",),
+        "files": {
+            "config.json":             {"size": 503,       "sha256": "eb91ef4310ed2d7d7e3ec712c4c36c8cd5ac4abe832db1d67e0c8b2f3529402e"},  # noqa: E501
+            "vocab.txt":               {"size": 207432,    "sha256": "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899"},  # noqa: E501
+            "decoder-model.int8.onnx": {"size": 93112634,  "sha256": "634268cdee509a86d81546e1074cc657f864fc3b01c6c58544118347bc300be3"},  # noqa: E501
+            "encoder-model.int8.onnx": {"size": 395855083, "sha256": "7523ada1a369782df4e3339ec556c2d444f7a24475d8e9bd1ea15e74b6b43276"},  # noqa: E501
+        },
+    },
     "base": {
         "upstream": "Systran/faster-whisper-base",
         "files": {
@@ -132,6 +152,22 @@ def model_spec(name: str) -> dict:
     except KeyError:
         raise ModelUnavailable(
             f"unknown model {name!r}; known models: {', '.join(sorted(MANIFEST))}")
+
+
+def engine(name: str) -> str:
+    """Which speech engine runs this model: a key of ENGINE_FILES."""
+    return MANIFEST.get(name, {}).get("engine", "whisper")
+
+
+def model_for(name: str, language: str) -> str:
+    """The model that transcribes `language` when the user picked `name`.
+
+    A model that was taught only some languages does not fail on the others, it
+    writes confident nonsense. So those - and "auto", which may turn out to be
+    any of them - go to the Whisper model that knows them all.
+    """
+    languages = MANIFEST.get(name, {}).get("languages")
+    return name if languages is None or language in languages else ANY_LANGUAGE_MODEL
 
 
 def model_total_bytes(name: str) -> int:
@@ -260,12 +296,12 @@ def hf_cache_dir() -> Path:
     return Path.home() / ".cache" / "huggingface" / "hub"
 
 
-def _hf_snapshot_files(upstream: str, cache_root: Path) -> dict | None:
+def _hf_snapshot_files(upstream: str, cache_root: Path, filenames) -> dict | None:
     """{filename: Path} for a cached HF snapshot of `upstream`, or None.
 
     Layout: <cache>/models--<org>--<repo>/snapshots/<rev>/<file> where each file
     is a symlink into ../../blobs. Picks the newest snapshot that actually has
-    all four model files. Never touches the network — it only reads the cache.
+    all of `filenames`. Never touches the network — it only reads the cache.
     """
     org_repo = upstream.replace("/", "--")
     snapshots = cache_root / f"models--{org_repo}" / "snapshots"
@@ -276,12 +312,12 @@ def _hf_snapshot_files(upstream: str, cache_root: Path) -> dict | None:
         key=lambda d: d.stat().st_mtime, reverse=True)
     for snap in candidates:
         files = {}
-        for filename in MODEL_FILENAMES:
+        for filename in filenames:
             f = snap / filename
             # resolve() follows the symlink into blobs/ to the real file.
             if f.exists():
                 files[filename] = f.resolve()
-        if len(files) == len(MODEL_FILENAMES):
+        if len(files) == len(filenames):
             return files
     return None
 
@@ -296,7 +332,7 @@ def migrate_from_hf_cache(name, spec, dest, on_progress=None, cache_root=None):
     clean download rather than trusting a mismatched cache.
     """
     cache_root = cache_root or hf_cache_dir()
-    snap_files = _hf_snapshot_files(spec["upstream"], cache_root)
+    snap_files = _hf_snapshot_files(spec["upstream"], cache_root, spec["files"])
     if not snap_files:
         return False
     total = model_total_bytes(name)

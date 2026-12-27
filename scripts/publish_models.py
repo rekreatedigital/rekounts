@@ -17,8 +17,8 @@ What it does, per model:
      entry to paste in (`--hashes`), so the hashes users verify against are
      always the ones actually published.
   4. Creates the release if needed and uploads each file as `<model>--<file>`,
-     together with `LICENSE-MODELS.txt` — the MIT notices the redistribution
-     requires (docs/model-license.md).
+     together with `LICENSE-MODELS.txt` — the license texts and notices the
+     redistribution requires (docs/model-license.md).
 
 This script is the ONLY thing here that talks to huggingface.co. It runs on a
 maintainer's machine; the shipped app never does.
@@ -62,10 +62,17 @@ def sha256_and_size(path: Path):
     return h.hexdigest(), size
 
 
+def model_files(name: str, engine: str = "whisper") -> tuple:
+    """The files to publish. `engine` only matters for a model that is not in
+    the manifest yet."""
+    known = models.MANIFEST.get(name)
+    return tuple(known["files"]) if known else models.ENGINE_FILES[engine]
+
+
 # ------------------------------------------------------------------ acquisition
-def from_hf_cache(upstream: str, work: Path) -> dict | None:
-    """Copy the four files out of the local HF cache, if it has a full snapshot."""
-    found = models._hf_snapshot_files(upstream, models.hf_cache_dir())
+def from_hf_cache(upstream: str, work: Path, filenames) -> dict | None:
+    """Copy the files out of the local HF cache, if it has a full snapshot."""
+    found = models._hf_snapshot_files(upstream, models.hf_cache_dir(), filenames)
     if not found:
         return None
     print(f"  using local Hugging Face cache for {upstream}")
@@ -77,10 +84,10 @@ def from_hf_cache(upstream: str, work: Path) -> dict | None:
     return out
 
 
-def from_huggingface(upstream: str, work: Path) -> dict:
-    """Download the four files from Hugging Face (maintainer side only)."""
+def from_huggingface(upstream: str, work: Path, filenames) -> dict:
+    """Download the files from Hugging Face (maintainer side only)."""
     out = {}
-    for filename in models.MODEL_FILENAMES:
+    for filename in filenames:
         url = HF_TEMPLATE.format(repo=upstream, filename=filename)
         dst = work / filename
         print(f"  downloading {url}")
@@ -90,32 +97,35 @@ def from_huggingface(upstream: str, work: Path) -> dict:
     return out
 
 
-def acquire(upstream: str, work: Path, prefer_cache: bool = True) -> dict:
+def acquire(upstream: str, work: Path, filenames, prefer_cache: bool = True) -> dict:
     if prefer_cache:
-        cached = from_hf_cache(upstream, work)
+        cached = from_hf_cache(upstream, work, filenames)
         if cached:
             return cached
-    return from_huggingface(upstream, work)
+    return from_huggingface(upstream, work, filenames)
 
 
 # -------------------------------------------------------------------- verifying
-def describe(name: str, files: dict) -> dict:
+def describe(files: dict) -> dict:
     """{filename: {size, sha256}} for the acquired files."""
     out = {}
-    for filename in models.MODEL_FILENAMES:
-        digest, size = sha256_and_size(files[filename])
+    for filename, path in files.items():
+        digest, size = sha256_and_size(path)
         out[filename] = {"size": size, "sha256": digest}
-        print(f"    {filename:16} {size:>12,} bytes  {digest}")
+        print(f"    {filename:24} {size:>12,} bytes  {digest}")
     return out
 
 
-def manifest_snippet(name: str, upstream: str, described: dict) -> str:
+def manifest_snippet(name: str, upstream: str, described: dict,
+                     engine: str = "whisper") -> str:
     lines = [f'    "{name}": {{',
              f'        "upstream": "{upstream}",',
+             *([f'        "engine": "{engine}",'] if engine != "whisper" else []),
              '        "files": {']
+    width = max(map(len, described)) + 2
     for filename, meta in described.items():
         lines.append(
-            f'            "{filename}":{" " * max(1, 16 - len(filename))}'
+            f'            "{filename}":{" " * (width - len(filename))}'
             f'{{"size": {meta["size"]}, "sha256": "{meta["sha256"]}"}},  # noqa: E501')
     lines += ['        },', '    },']
     return "\n".join(lines)
@@ -155,18 +165,17 @@ def ensure_release(tag: str, dry_run: bool) -> None:
          "--notes",
          "Speech models for Rekounts, served from this repo so the app never "
          "contacts huggingface.co.\n\n"
-         "These are SYSTRAN's MIT-licensed CTranslate2 conversions of OpenAI's "
-         "MIT-licensed Whisper models, redistributed unmodified. See "
-         f"{LICENSE_ASSET} for the required notices.\n\n"
+         "They are redistributed unmodified under their own licenses. "
+         f"{LICENSE_ASSET} names the source and license of every model and "
+         "carries the required notices.\n\n"
          "Each asset is named `<model>--<file>`. The app verifies every file "
          "against a SHA256 recorded in `rekounts/models.py` before use."])
 
 
 def upload(name: str, files: dict, tag: str, dry_run: bool) -> None:
     staged = []
-    work = files[models.MODEL_FILENAMES[0]].parent
     for filename, path in files.items():
-        asset = work / models.asset_name(name, filename)
+        asset = path.parent / models.asset_name(name, filename)
         if path != asset:
             os.replace(path, asset)
         staged.append(str(asset))
@@ -179,7 +188,7 @@ def upload(name: str, files: dict, tag: str, dry_run: bool) -> None:
 
 
 def upload_license(tag: str, dry_run: bool) -> None:
-    """Ship the MIT notices with the binaries, as the licenses require."""
+    """Ship the notices with the binaries, as the licenses require."""
     src = Path(__file__).resolve().parent.parent / "docs" / "model-license.md"
     with tempfile.TemporaryDirectory() as td:
         dst = Path(td) / LICENSE_ASSET
@@ -198,6 +207,7 @@ def publish(name: str, args) -> int:
               f"add it to rekounts/models.py, then publish.")
         return 1
     upstream = (models.MANIFEST[name]["upstream"] if known else args.upstream)
+    engine = models.engine(name) if known else args.engine
     if not upstream:
         print(f"!! no upstream repo known for {name}; pass --upstream <org/repo>")
         return 1
@@ -205,13 +215,14 @@ def publish(name: str, args) -> int:
     print(f"\n=== {name}  ({upstream}) ===")
     with tempfile.TemporaryDirectory(prefix=f"publish-{name}-") as td:
         work = Path(td)
-        files = acquire(upstream, work, prefer_cache=not args.no_cache)
+        files = acquire(upstream, work, model_files(name, engine),
+                        prefer_cache=not args.no_cache)
         print("  hashing:")
-        described = describe(name, files)
+        described = describe(files)
 
         if args.hashes:
             print(f"\n  manifest entry for rekounts/models.py:\n\n"
-                  f"{manifest_snippet(name, upstream, described)}\n")
+                  f"{manifest_snippet(name, upstream, described, engine)}\n")
             if not known:
                 return 0
 
@@ -231,7 +242,7 @@ def publish(name: str, args) -> int:
 
     print(f"  {name} published to {HOST_REPO} ({tag})")
     for filename, url in models.model_urls(name).items():
-        print(f"    {filename:16} {url}")
+        print(f"    {filename:24} {url}")
     return 0
 
 
@@ -243,6 +254,9 @@ def main() -> int:
                     help="print the manifest entry (for adding a new model)")
     ap.add_argument("--upstream", help="upstream HF repo, for a model not yet in "
                                        "the manifest (with --hashes)")
+    ap.add_argument("--engine", choices=sorted(models.ENGINE_FILES),
+                    default="whisper",
+                    help="which engine runs a model that is not yet in the manifest")
     ap.add_argument("--no-cache", action="store_true",
                     help="always download from Hugging Face, ignore the local cache")
     ap.add_argument("--dry-run", action="store_true",
