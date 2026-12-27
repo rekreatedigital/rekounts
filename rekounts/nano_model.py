@@ -1,10 +1,10 @@
 """Cohere Transcribe 2.0 Nano, run on the ONNX Runtime the app already ships.
 
 Whisper is a general model from 2022. This one is built only for transcription,
-and on 42 minutes of Filipino-accented English it made about a third fewer
-mistakes than Whisper small while finishing a 30 second clip in a quarter of the
-time on the same CPU (docs/plans/2026-12-27-typos-and-speed.md has the numbers
-and how they were measured). It knows 14 languages, so Whisper stays for the rest.
+and on 42 minutes of Filipino-accented English it made about a quarter fewer
+mistakes than Whisper small while being several times faster on the same CPU
+(docs/plans/2026-12-27-typos-and-speed.md has the numbers and how they were
+measured). It knows 14 languages, so Whisper stays for the rest.
 
 No new dependency: faster-whisper already brings NumPy and onnxruntime. The
 audio features and the greedy decoding loop below are ported from onnx-asr
@@ -68,7 +68,8 @@ def mel_filterbank(bands=128, n_fft=_N_FFT, sample_rate=SAMPLE_RATE):
 
 def log_mel(audio, filterbank, window):
     """Normalized log-mel features, shape (1, bands, frames), and their length."""
-    audio = np.asarray(audio, dtype=np.float32)
+    # One bad sample from a driver would turn every feature into NaN.
+    audio = np.nan_to_num(np.asarray(audio, dtype=np.float32), posinf=0, neginf=0)
     frames = len(audio) // _HOP
     # Pre-emphasis, then silence on both sides so frame 0 is centred on sample 0.
     emphasized = audio.copy()

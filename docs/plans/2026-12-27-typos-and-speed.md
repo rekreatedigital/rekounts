@@ -55,7 +55,7 @@ which no live recording can match.
 | | Wrong words |
 | --- | --- |
 | Nano, best case | 5.6% |
-| **Nano, prepared in pieces while talking** | **6.0%** |
+| **Nano, prepared in pieces while talking** | **5.9%** |
 | Whisper small, best case | 7.7% |
 
 ## What changed

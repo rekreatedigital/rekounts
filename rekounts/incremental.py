@@ -80,6 +80,8 @@ class BackgroundTranscription:
         self.options = transcriber.decode_options()
         self.segments = []
         self.completed_samples = 0
+        # The end of the prepared audio, as the worker heard it.
+        self._prepared_tail = np.zeros(0, dtype="float32")
         self._failed = False
         self._stop = threading.Event()
         self._cancel = threading.Event()
@@ -163,8 +165,8 @@ class BackgroundTranscription:
                         return
                     self.segments = segments
                     self.completed_samples += split
-                if self._overlap:
-                    lead = audio[-self._overlap:]
+                    if self._overlap:
+                        lead = self._prepared_tail = audio[-self._overlap:]
                 pending_samples -= split
                 checked_samples = 0
         except Exception as error:
@@ -181,8 +183,13 @@ class BackgroundTranscription:
         if self._cancel.is_set():
             return ""
         options = self.transcriber.decode_options()
-        if self._failed or options != self.options:
-            # Settings changed mid-recording: one consistent, current decode.
+        end = self.completed_samples
+        same_audio = np.array_equal(
+            self._prepared_tail, audio[end - len(self._prepared_tail):end],
+            equal_nan=True)
+        if self._failed or options != self.options or not same_audio:
+            # Settings changed mid-recording, or the prepared text belongs to
+            # other audio than this: one consistent, current decode.
             self.segments.clear()
             self.completed_samples = 0
         if len(audio) > self.completed_samples:

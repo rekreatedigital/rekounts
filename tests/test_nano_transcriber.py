@@ -315,3 +315,258 @@ def test_a_segment_that_continues_never_gets_a_full_stop_before_it():
         options)
     assert text == "so we met Maria in Manila."
     assert text.no_speech_prob == 1e-9
+
+
+@pytest.mark.parametrize("bad_sample", [np.nan, np.inf, -np.inf])
+def test_one_invalid_sample_does_not_poison_the_whole_window(bad_sample):
+    from rekounts.nano_model import log_mel, mel_filterbank
+
+    audio = np.linspace(-0.4, 0.4, RATE, dtype="float32")
+    audio[5000] = bad_sample
+    features, _ = log_mel(audio, mel_filterbank(), np.hanning(512))
+    assert np.isfinite(features).all()
+    assert np.any(features)
+    assert not np.isfinite(audio[5000])  # recorder owns this buffer
+
+
+@pytest.mark.parametrize(("left", "right"), [
+    ("start one two three apples pears peaches", "one two three oranges and figs"),
+    ("say it again now", "fetch all the boxes say it again now please"),
+    ("send the report on Friday", "send the report"),
+])
+def test_shared_words_do_not_justify_discarding_an_unrelated_list(left, right):
+    assert stitch(left, right) is None
+
+
+@pytest.mark.parametrize(("left", "right"), [
+    ("first —", "... second"),
+    ("first — — ... lost", "… ! ? next"),
+    ("start — wait ... end", "- wait ! stop"),
+])
+def test_punctuation_is_not_evidence_of_overlap(left, right):
+    assert stitch(left, right) is None
+
+
+@pytest.mark.parametrize(("left", "right"), [
+    ("price 1.5", "15 total"),
+    ("balance -3", "3 more"),
+    ("at 1:20", "120 seconds"),
+    ("order 1,200", "1.200 units"),
+])
+def test_distinct_numbers_cannot_anchor_a_join(left, right):
+    assert stitch(left, right) is None
+
+
+def test_numeric_punctuation_at_sentence_end_still_matches():
+    assert stitch("room FC3.", "fc3 again") == ("room", "fc3 again")
+
+
+@pytest.mark.parametrize("position", ["start", "middle", "end"])
+def test_detector_missed_a_quiet_phrase_in_a_pause(position):
+    # Beside loud speech the detector marks only that. Asked about the pause
+    # alone it hears the soft phrase too, once somebody turns it up.
+    gap = talk((2, .0001), (1.4, .002), (2, .0001))
+    left = talk((2, .1)) if position != "start" else np.array([], dtype="float32")
+    right = talk((2, .1)) if position != "end" else np.array([], dtype="float32")
+    spans = []
+    if len(left):
+        spans.append({"start": 0, "end": len(left)})
+    if len(right):
+        spans.append({"start": len(left) + len(gap), "end": len(left) + len(gap) + len(right)})
+    audio = np.concatenate((left, gap, right))
+    phrase = {"start": 2 * RATE, "end": int(3.4 * RATE)}
+
+    def vad(sound, **_):
+        if len(sound) == len(audio):
+            return spans
+        assert len(sound) == len(gap) and np.abs(sound).max() > .05
+        return [phrase]
+
+    kept = speech_only(audio, vad=vad)
+    np.testing.assert_array_equal(kept, np.concatenate(
+        (left, gap[phrase["start"]:phrase["end"]], right)))
+
+
+def test_a_mouse_click_in_a_pause_does_not_bring_the_silence_back():
+    gap = talk((2, .0001), (.1, .002), (2, .0001))
+    speech = talk((2, .1))
+    audio = np.concatenate((speech, gap, speech))
+    spans = [{"start": 0, "end": len(speech)},
+             {"start": len(speech) + len(gap), "end": len(audio)}]
+    kept = speech_only(audio, vad=lambda a, **_: spans if len(a) == len(audio) else [])
+    np.testing.assert_array_equal(kept, np.concatenate((speech, speech)))
+
+
+def test_an_even_pause_is_not_checked_twice():
+    speech = talk((2, .1))
+    audio = np.concatenate((speech, talk((4, .0001)), speech))
+    looks = []
+
+    def vad(sound, **_):
+        looks.append(len(sound))
+        return [{"start": 0, "end": len(speech)},
+                {"start": len(audio) - len(speech), "end": len(audio)}]
+
+    speech_only(audio, vad=vad)
+    assert looks == [len(audio)]
+
+
+@pytest.mark.parametrize("previous", [None, Segment("")])
+@pytest.mark.parametrize("missed", [False, True])
+def test_no_previous_text_keeps_speech_starting_in_the_lead(monkeypatch, previous, missed):
+    script = Script(words(12))
+    lead = OVERLAP_SAMPLES
+    script.audio[:lead - WORD] = 0
+    if missed:
+        monkeypatch.setattr(nano_transcriber, "speech_only", lambda a: a[:0])
+    trans = engine(script)
+    opts = trans.decode_options()
+    segments = trans.decode_segments(script.audio, opts, previous=previous, lead=lead)
+    assert spoken(trans.finalize_segments(segments, opts)) == words(12)[7:]
+    assert len(script.calls) == 1
+
+
+def test_recover_a_word_from_the_lead_after_an_empty_middle_piece():
+    script = Script(words(120))
+    original = script.transcribe
+
+    def missing(*args, **kwargs):
+        result = original(*args, **kwargs)
+        return ("", .99) if len(script.calls) == 2 else result
+
+    script.transcribe = missing
+    result = engine(script).transcribe(script.audio)
+    assert spoken(result) == words(60) + words(120)[104:]
+
+
+@pytest.mark.parametrize("seconds", [0, 7, 23])
+def test_finish_uses_only_the_final_shorter_recording(seconds):
+    script = Script(words(80))
+    session, audio = record(script, 40)
+    assert spoken(session.finish(audio[:seconds * RATE])) == words(seconds * 2)
+    assert session.completed_samples == 0
+
+
+def test_recorder_rewind_invalidates_prepared_text_even_after_regrowth():
+    script = Script(words(100))
+    # First return 20 seconds, then rewind to zero before the new 30 s clip.
+    rewound = threading.Event()
+
+    def read_frames(offset):
+        if not offset and not rewound.is_set():
+            return [script.audio[:20 * RATE]], 1
+        rewound.set()
+        return [], 0
+
+    recorder = Recorder(script.audio)
+    recorder.read_frames = read_frames
+    session = BackgroundTranscription(recorder, engine(script), poll_seconds=.001)
+    session.start()
+    assert rewound.wait(3)
+    session._thread.join(timeout=2)
+    assert spoken(session.finish(script.audio[20 * RATE:])) == words(100)[40:]
+
+
+def test_unused_whisper_beam_change_does_not_redo_a_long_nano_recording():
+    script = Script(words(120))
+    session, audio = record(script, 47)
+    session.transcriber.beam_size_provider = lambda: 1
+    assert spoken(session.finish(audio)) == words(94)
+    assert session.completed_samples == 40 * RATE
+    assert script.calls[-1][0] == 11 * RATE
+
+
+@pytest.mark.parametrize("change", ["language", "clean", "failure"])
+def test_nano_replays_the_entire_clip_when_preparation_is_invalid(change):
+    script = Script(words(120))
+    original = script.transcribe
+
+    def fail_second_piece(*args, **kwargs):
+        if len(script.calls) == 1:
+            script.calls.append(None)
+            raise RuntimeError("inference failed")
+        return original(*args, **kwargs)
+
+    if change == "failure":
+        script.transcribe = fail_second_piece
+    session, audio = record(script, 47)
+    session.stop()
+    session.join()
+    if change == "clean":
+        session.transcriber.clean_provider = lambda: False
+    if change == "language":
+        session.transcriber.language_provider = lambda: "es"
+    assert spoken(session.finish(audio)) == words(94)
+    assert session.completed_samples == 0
+    assert script.calls[2:] == [(s * RATE, "es" if change == "language" else "en",
+                                 change != "clean") for s in (30, 21)]
+
+
+def test_detector_error_does_not_cost_the_recording_or_log_its_contents(monkeypatch, caplog):
+    script = Script(words(60))
+    script.audio[6 * RATE:9 * RATE] = 0
+
+    def unavailable(audio):
+        raise RuntimeError("sensitive debug details")
+
+    monkeypatch.setattr(nano_transcriber, "speech_only", unavailable)
+    assert spoken(engine(script).transcribe(script.audio)) == words(12) + words(60)[18:]
+    assert "sensitive debug details" not in caplog.text
+
+
+@pytest.mark.parametrize("samples", [26 * RATE + 1, 30 * RATE, 56 * RATE])
+def test_use_the_first_window_before_introducing_a_seam(samples):
+    script = Script(words(112))
+    result = engine(script).transcribe(script.audio[:samples])
+    assert spoken(result) == words(int(np.ceil(samples / WORD)))
+    assert len(script.calls) == (1 if samples <= MAX_WINDOW_SAMPLES else 2)
+    assert all(n <= MAX_WINDOW_SAMPLES for n, _, _ in script.calls)
+
+
+def test_no_word_can_be_shared_across_digital_silence():
+    # Very sparse audio bypasses VAD because its 90th percentile is zero.
+    script = Script(["again"] * 80)
+    script.audio[:] = 0
+    script.audio[25 * RATE:25 * RATE + WORD] = .6005
+    script.audio[31 * RATE:31 * RATE + WORD] = .601
+    assert not has_long_silence(script.audio)
+    assert engine(script).transcribe(script.audio) == "Again. Again."
+
+
+@pytest.mark.parametrize(("left", "right", "joined"), [
+    ("I spoke to my brother. Then", "Brother, then I left.",
+     "I spoke to my brother, then I left."),
+    ("I asked my sister, she", "Sister. She replied.",
+     "I asked my sister. She replied."),
+])
+def test_short_seam_keeps_punctuation_with_the_following_capital(left, right, joined):
+    assert " ".join(stitch(left, right)) == joined
+
+
+@pytest.mark.parametrize(("left", "right"), [
+    ("start one two three on", "one two three done"),
+    ("start one two three", "hree one two three done"),
+    ("please send the report sen", "send the report again"),
+])
+def test_cut_off_repeat_at_the_boundary_is_ambiguous(left, right):
+    assert stitch(left, right) is None
+
+
+@pytest.mark.parametrize("shift", [1, 5 * RATE])
+def test_head_trim_can_shift_a_prepared_prefix_even_if_it_still_fits(shift):
+    script = Script(words(60))
+    session, audio = record(script, 30)
+    trimmed = audio[shift:]
+    assert spoken(session.finish(trimmed)) == words(60)[shift // WORD:]
+    assert session.completed_samples == 0
+
+
+def test_clean_cut_inside_a_repeated_sentence_preserves_its_tail():
+    # Public clip 24 played three times, cut after the seventh "ahead".
+    # Decoding just the remaining audio gives "Edgar, Edgar" instead.
+    phrase = "Oh, go ahead, go ahead, go ahead. "
+    left = "Start. " + phrase * 2 + "Oh, go ahead."
+    right = phrase * 3 + "Done."
+    seam = stitch(left, right)
+    assert seam is not None
+    assert " ".join(seam).count("ahead") == 9
