@@ -88,3 +88,23 @@ def test_fallback_nano_must_yield_when_language_changes(switch):
     assert switch.apply()
     switch.jobs.pop()()
     assert switch.controller.transcriber.name == "medium"
+
+
+def test_superseded_reload_cannot_clear_a_new_pending_change(switch, monkeypatch):
+    switch.installed.update(["base", "medium"])
+    switch.cfg["model"] = "base"
+    switch.apply()
+    original = main.ModelReloadGate.commit
+
+    def switch_after_swap(gate, generation, install):
+        installed = original(gate, generation, install)
+        if installed and switch.cfg["model"] == "base":
+            switch.cfg["model"] = "medium"
+            switch.apply()
+        return installed
+
+    monkeypatch.setattr(main.ModelReloadGate, "commit", switch_after_swap)
+    switch.jobs.pop(0)()
+    assert "medium" in switch.pending.message()
+    switch.jobs.pop(0)()
+    assert switch.controller.transcriber.name == "medium"

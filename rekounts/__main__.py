@@ -1317,11 +1317,11 @@ def _run():
         new_sig = wanted_model(cfg)
         if new_sig == current_model_sig:
             return False
-        running = controller.transcriber.model_sig[0]
-        current_model_sig = new_sig
         # Claim the generation NOW, on the UI thread, so the ordering of
         # rapid Saves is the ordering the user made them in.
         generation = reload_gate.begin()
+        running = controller.transcriber.model_sig[0]
+        current_model_sig = new_sig
         # The one genuinely multi-second window in the app. Dictation keeps
         # working on the old model throughout — that is a deliberate design
         # win, not a bug — but until now the ONLY sign of it was a toast, so
@@ -1331,7 +1331,6 @@ def _run():
         bridge.notify.emit("Loading model…")
 
         def reload_model(sig=new_sig, generation=generation):
-            nonlocal current_model_sig
             name, device = sig
             try:
                 # The tray exists by now, so download/copy progress for a
@@ -1342,13 +1341,17 @@ def _run():
                     new_trans.warm_up()
             except Exception as e:
                 log.exception("model reload failed")
-                if reload_gate.is_current(generation):
+
+                def failed(error=str(e)):
+                    nonlocal current_model_sig
                     # Nothing was installed, so the recorded signature is a
                     # lie — clear it or a Save back to the previous model
                     # would look like "no change" and never reload.
                     current_model_sig = None
                     pending.clear("model")
-                    bridge.notify.emit("Model reload failed: %s" % e)
+                    bridge.notify.emit("Model reload failed: %s" % error)
+
+                reload_gate.commit(generation, failed)
                 return
 
             def install():
@@ -1356,13 +1359,13 @@ def _run():
                 controller.transcriber = new_trans
                 current_model_sig = new_trans.model_sig
 
-            if reload_gate.commit(generation, install):
                 # Only the winning generation clears the indicator: a
                 # superseded reload finishing must not tell the user the
                 # NEWER one it was replaced by has landed.
                 pending.clear("model")
                 bridge.notify.emit("Model ready (%s)." % new_trans.model_sig[0])
-            else:
+
+            if not reload_gate.commit(generation, install):
                 # A newer Save superseded this one while it was loading.
                 # Installing now would leave the app running a model the
                 # config no longer names.
