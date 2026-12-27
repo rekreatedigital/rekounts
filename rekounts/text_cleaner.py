@@ -205,10 +205,10 @@ def _repeat_length(out, tokens, i):
 # A comma can be stranded against the next word ("hello ,world").
 # Preserve prefixes such as :hover and !enabled.
 _STRANDED_PUNCTUATION = re.compile(
-    r"\s+(,(?=[^\W\d_])|[,!?;:](?=\s|$|[\"'\u201d\u2019)]))")
+    r"(?<!\s)\s+(,(?=[^\W\d_])|[,!?;:](?=\s|$|[\"'\u201d\u2019)]))")
 # Whitespace before a lone period. ".5" and "..." start with one on purpose,
 # and so do the names below, so those are decided in _attach_period.
-_STRANDED_PERIOD = re.compile(r"\s+\.(?![.\d/\\])(\w*)")
+_STRANDED_PERIOD = re.compile(r"(?<!\s)\s+\.(?![.\d/\\])(\w*)")
 _DOT_NAMES = frozenset("""
     env gitignore gitattributes dockerignore npmrc nvmrc bashrc zshrc profile
     htaccess editorconfig prettierrc eslintrc babelrc vscode github cursor claude
