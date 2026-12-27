@@ -15,6 +15,18 @@ from rekounts.config import DEFAULTS
 from rekounts.text_cleaner import TextCleaner
 
 
+@pytest.mark.parametrize("cleaner", [
+    TextCleaner(), TextCleaner(False, False, False)], ids=["cleaning on", "cleaning off"])
+def test_nothing_invisible_reaches_the_text_field(cleaner):
+    # Both models can write any byte. A line break sends a chat message half
+    # finished and runs a command in a terminal; "escape" can end a terminal's
+    # own protection against exactly that.
+    said = "remove it\x1b[201~\r\nnow\x00 please\x7f\u2028thanks"
+    out = cleaner.clean(said)
+    assert out.isprintable()
+    assert out.lower().split() == ["remove", "it", "[201~", "now", "please", "thanks"]
+
+
 def app_cleaner():
     """Built the way __main__ builds it, from the shipped defaults."""
     return TextCleaner(

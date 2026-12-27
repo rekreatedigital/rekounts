@@ -329,6 +329,11 @@ def _apply_case(matched: str, correct: str) -> str:
     return correct
 
 
+# The models can write any byte. In a chat box a line break sends the message, in
+# a terminal it runs what was said so far.
+_INVISIBLE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+
+
 class TextCleaner:
     def __init__(self, strip_fillers=True, auto_capitalize=True, fix_punctuation_spacing=True,
                  collapse_repeats=False, strip_discourse_fillers=False,
@@ -344,7 +349,7 @@ class TextCleaner:
         self.replacements_provider = replacements_provider
 
     def clean(self, text: str) -> str:
-        text = (text or "").strip()
+        text = _INVISIBLE.sub(" ", text or "").strip()
         if not text:
             return ""
         # First, before anything else touches the words: a misheard form may
