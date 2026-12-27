@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 from rekounts.paths import config_path as _config_path
@@ -208,4 +209,12 @@ class Config:
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(self.data, indent=2), encoding="utf-8")
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        try:
+            with tmp.open("w", encoding="utf-8") as f:
+                f.write(json.dumps(self.data, indent=2))
+                f.flush()
+                os.fsync(f.fileno())
+            tmp.replace(self.path)
+        finally:
+            tmp.unlink(missing_ok=True)

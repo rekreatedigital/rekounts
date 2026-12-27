@@ -1,4 +1,8 @@
 import json
+from pathlib import Path
+
+import pytest
+
 from rekounts.config import Config, DEFAULTS
 
 
@@ -15,6 +19,35 @@ def test_save_then_load_roundtrip(tmp_path):
     cfg.save()
     reloaded = Config(path=p)
     assert reloaded.get("model") == "medium"
+
+
+def test_disk_full_preserves_saved_settings(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    cfg = Config(path)
+    cfg.set("history_enabled", False)
+    cfg.save()
+    previous = path.read_bytes()
+    cfg.set("model", "medium")
+
+    real_open = Path.open
+
+    def disk_full(target, *args, **kwargs):
+        f = real_open(target, *args, **kwargs)
+        if f.writable():
+            write = f.write
+
+            def partial(text):
+                write(text[:3])
+                raise OSError("disk full")
+
+            f.write = partial
+        return f
+
+    monkeypatch.setattr(Path, "open", disk_full)
+    with pytest.raises(OSError, match="disk full"):
+        cfg.save()
+    assert path.read_bytes() == previous
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_corrupt_file_recovers_to_defaults(tmp_path):
