@@ -146,6 +146,25 @@ def test_right_as_a_filler_is_still_removed():
     assert app_cleaner().clean("We won, right, and moved on.") == "We won, and moved on."
 
 
+@pytest.mark.parametrize("sentence", [
+    "The correct answer is: right.",
+    "Select the reaction: like.",
+    "Like, share, and subscribe.",
+])
+def test_labeled_choices_and_actions(sentence):
+    assert app_cleaner().clean(sentence) == sentence
+
+
+@pytest.mark.parametrize("sentence", [
+    "At the fork, right, then continue to the bridge.",
+    "Which direction? Right. Then cross the street.",
+    "Please subscribe, like, and share.",
+    "Click follow, like, and subscribe.",
+])
+def test_literal_directions_and_social_actions(sentence):
+    assert app_cleaner().clean(sentence) == sentence
+
+
 def test_consecutive_sentences_after_removed_fillers():
     assert app_cleaner().clean("It worked. Um, yes. Uh, good.") == "It worked. Yes. Good."
 

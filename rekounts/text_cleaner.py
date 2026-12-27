@@ -70,17 +70,24 @@ _DISCOURSE_RX = re.compile(
 _DIRECTION_WORDS = {
     "left", "up", "down", "top", "bottom", "center", "centre", "middle",
     "north", "south", "east", "west", "turn", "straight", "forward",
-    "backward", "wrong",
+    "backward", "wrong", "direction", "fork",
 }
+_SOCIAL_ACTIONS = {"subscribe", "share", "follow", "comment"}
 
 
-def _is_direction(m) -> bool:
-    """True when a delimited "right" is a direction ("go left, right, then...")."""
-    if re.sub(r"\W", "", m.group(0)).lower() != "right":
+def _is_literal(m) -> bool:
+    """Keep directions, lists of actions and labeled answers."""
+    word = re.sub(r"\W", "", m.group(0)).lower()
+    if word not in ("right", "like"):
         return False
-    before = re.findall(r"\w+", m.string[:m.start()].lower())[-4:]
-    after = re.findall(r"\w+", m.string[m.end():].lower())[:4]
-    return not _DIRECTION_WORDS.isdisjoint(before + after)
+    if (m.group("lead") or "").startswith(":") and m.group("trail").strip() in ("", "."):
+        return True
+    # Only the nearest four words matter. Bound the work per match even
+    # on a long transcript of repeated navigation instructions.
+    before = re.findall(r"\w+", m.string[max(0, m.start() - 96):m.start()].lower())[-4:]
+    after = re.findall(r"\w+", m.string[m.end():m.end() + 96].lower())[:4]
+    cues = _DIRECTION_WORDS if word == "right" else _SOCIAL_ACTIONS
+    return not cues.isdisjoint(before + after)
 
 
 def _drop_filler(m):
@@ -374,7 +381,7 @@ class TextCleaner:
 
     def _strip_discourse(self, text: str) -> str:
         out = _DISCOURSE_RX.sub(
-            lambda m: m.group(0) if _is_direction(m) else _drop_filler(m), text)
+            lambda m: m.group(0) if _is_literal(m) else _drop_filler(m), text)
         out = re.sub(r"\s{2,}", " ", out).strip()
         # A hedge that IS the whole utterance ("Right.") is a real answer,
         # not an aside - deleting it would insert nothing with no feedback.
