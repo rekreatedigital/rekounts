@@ -1375,6 +1375,14 @@ def _run():
 
             def install():
                 nonlocal current_model_sig
+                # The requested Whisper model can stay the same across a
+                # language change even when its offline fallback no longer fits.
+                loaded = new_trans.model_sig[0]
+                if models.model_for(loaded, cfg.get("language")) != loaded:
+                    current_model_sig = None
+                    pending.clear("model")
+                    bridge.notify.emit("Model unavailable for the selected language.")
+                    return
                 controller.transcriber = new_trans
                 current_model_sig = new_trans.model_sig
 

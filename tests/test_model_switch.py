@@ -164,3 +164,19 @@ def test_nano_keeps_english_until_a_compatible_model_is_ready(switch, language):
     switch.jobs.pop()()
     assert switch.controller.transcriber.language_provider() == language
     assert not switch.pending.message()
+
+
+def test_fallback_cannot_install_for_a_language_changed_during_warmup(switch, monkeypatch):
+    switch.installed.clear()
+    switch.installed.add("cohere-nano")
+    switch.cfg["model"] = "medium"
+
+    def change_language(self):
+        switch.cfg["language"] = "tl"
+        switch.apply()
+
+    monkeypatch.setattr(type(switch.controller.transcriber), "warm_up", change_language)
+    switch.apply()
+    switch.jobs.pop()()
+    assert switch.controller.transcriber.name == "small"
+    assert switch.apply()
