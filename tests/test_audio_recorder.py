@@ -123,6 +123,26 @@ def test_preroll_ring_buffer_is_bounded(fake_sd):
     assert rec._preroll_samples <= 8000 + 2000
 
 
+@pytest.mark.parametrize("cancel", [True, False])
+def test_only_cancel_discards_preroll_before_the_next_recording(fake_sd, cancel):
+    from rekounts.controller import AppController
+
+    rec = AudioRecorder(preroll_seconds=0.5)
+    ctrl = AppController(rec, None, None, None)
+    assert ctrl.start_recording()
+    stream = fake_sd.streams[0]
+    stream.feed(2000)  # below the minimum duration, so no transcription
+    if cancel:
+        ctrl.cancel_recording()
+    else:
+        ctrl.stop_recording()
+    assert not stream.closed
+    stream.feed(500)
+    rec.start()
+    assert len(rec.stop()) == (500 if cancel else 2500)
+    rec.close()
+
+
 def test_start_reresolves_device_each_time(fake_sd):
     current = {"name": None}
     rec = AudioRecorder(device_provider=lambda: current["name"], preroll_seconds=0.0)

@@ -338,9 +338,10 @@ class AppController:
             self._background.cancel()
             self._background = None
         try:
-            self.recorder.stop()   # discard whatever was captured
+            discard = getattr(self.recorder, "cancel", None) or self.recorder.stop
+            discard()
         except Exception as e:
-            log.warning("cancel: recorder.stop() failed: %s", e)
+            log.warning("cancel: discarding audio failed: %s", e)
         self.on_overlay_hide()
         # Cancel goes straight to IDLE. Refuse starts until external_stop has
         # run, or this old notification could unlatch a brand-new recording.

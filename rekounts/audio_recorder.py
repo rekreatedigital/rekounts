@@ -200,16 +200,28 @@ class AudioRecorder:
                     self._recording = True
                 self._open_stream(idx)
 
-    def stop(self) -> np.ndarray:
+    def _end_capture(self, *, discard=False):
         with self._lock:
             self._recording = False
             frames = self._frames
             self._frames = []
+            if discard:
+                # The same chunks also seed the next recording. Clear both
+                # under the callback lock so fresh pre-roll can start at once.
+                self._preroll.clear()
+                self._preroll_samples = 0
         # In pre-roll mode keep the stream open for the next recording; in legacy
         # mode release the mic as soon as we stop.
         if self.preroll_seconds <= 0:
             with audio_lock:
                 self._close_stream()
+        return frames
+
+    def cancel(self) -> None:
+        self._end_capture(discard=True)
+
+    def stop(self) -> np.ndarray:
+        frames = self._end_capture()
         if not frames:
             return np.zeros(0, dtype="float32")
         return np.concatenate(frames, axis=0).flatten()
