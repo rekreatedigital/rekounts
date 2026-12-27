@@ -96,25 +96,22 @@ class History:
             ts = ts.replace(tzinfo=timezone.utc)
         iso = ts.astimezone(timezone.utc).isoformat()
         wc = _word_count(cleaned) or _word_count(raw)
-        with self._lock:
+        with self._lock, self._conn:
             cur = self._conn.execute(
                 "INSERT INTO entries "
                 "(timestamp, raw_text, cleaned_text, duration_s, word_count, inserted) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (iso, raw, cleaned, float(duration_s or 0), wc, 1 if inserted else 0),
             )
-            self._conn.commit()
             return cur.lastrowid
 
     def delete(self, entry_id: int) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute("DELETE FROM entries WHERE id = ?", (entry_id,))
-            self._conn.commit()
 
     def clear_all(self) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute("DELETE FROM entries")
-            self._conn.commit()
 
     # ------------------------------------------------------------------- reads
     def page(self, offset: int = 0, limit: int = 50) -> list[dict]:
@@ -250,13 +247,12 @@ class History:
         word = (word or "").strip()
         if not word:
             return None
-        with self._lock:
+        with self._lock, self._conn:
             cur = self._conn.execute(
                 "INSERT INTO dictionary (word, sounds_like, created_at) "
                 "VALUES (?, ?, ?)",
                 (word, (sounds_like or "").strip(), _utc_now().isoformat()),
             )
-            self._conn.commit()
             return cur.lastrowid
 
     def dictionary_words(self) -> list[dict]:
@@ -295,10 +291,9 @@ class History:
         return [(r[0].strip(), r[1].strip()) for r in rows]
 
     def delete_dictionary_word(self, word_id: int) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 "DELETE FROM dictionary WHERE id = ?", (word_id,))
-            self._conn.commit()
 
     # -------------------------------------------------------------------- misc
     def close(self):

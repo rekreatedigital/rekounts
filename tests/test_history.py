@@ -1,3 +1,4 @@
+import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -34,6 +35,22 @@ def test_add_returns_id_and_counts_words_from_cleaned(store):
     rid = store.add("um four words here roughly", "four words here", 1.0)
     assert isinstance(rid, int)
     assert store.page(0, 1)[0]["word_count"] == 3
+
+
+def test_locked_commit_does_not_leave_a_phantom_history_entry(store):
+    # Another reader permits INSERT but prevents the exclusive COMMIT.
+    reader = sqlite3.connect(store.path)
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM entries").fetchall()
+        store._conn.execute("PRAGMA busy_timeout=0")
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            store.add("first", "First", 1)
+        assert store.count() == 0
+    finally:
+        reader.close()
+    store.add("second", "Second", 1)
+    assert [r["cleaned_text"] for r in store.page()] == ["Second"]
 
 
 def test_word_count_falls_back_to_raw_when_cleaned_empty(store):
