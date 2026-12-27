@@ -4,6 +4,7 @@ import logging
 import os
 import sys
 import threading
+import time
 import traceback
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -860,6 +861,17 @@ def main():
         sys.exit(1)
 
 
+def _finish_last_dictation(controller, process_events, limit=20.0):
+    """Quit means "after this": what was just said still reaches the cursor and
+    History. Bounded, so a stuck transcription cannot keep the app alive."""
+    controller.stop_recording()
+    give_up = time.monotonic() + limit
+    while controller.sm.state.name != "IDLE" and time.monotonic() < give_up:
+        time.sleep(0.02)
+        process_events()
+    process_events()          # words for the note pad may still be in its queue
+
+
 def _run():
     # Checked before our own mutex: an old TalkativeAI in the tray is invisible
     # to the renamed mutex, and the two would fight over the hotkey. Exiting with
@@ -1546,9 +1558,10 @@ def _run():
     def cleanup():
         # Release the mic (pre-roll holds it open) and the history db cleanly.
         try:
-            controller.cancel_recording()
+            hotkeys.stop()                        # no new dictation from here on
+            _finish_last_dictation(controller, app.processEvents)
         except Exception:
-            pass
+            log.exception("the last dictation could not be finished")
         try:
             # Quitting from the tray while a debounced note edit is still
             # pending would otherwise lose the last thing the user typed.
@@ -1571,9 +1584,7 @@ def _run():
     # tray.notify enforces the notifications switch itself now.
     tray.notify("Rekounts is running. Hold or double-tap %s to dictate."
                 % _pretty_hotkey(cfg))
-    code = app.exec()
-    hotkeys.stop()
-    sys.exit(code)
+    sys.exit(app.exec())
 
 
 if __name__ == "__main__":

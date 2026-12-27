@@ -28,7 +28,7 @@ def test_temporary_history_does_not_count_as_a_durable_recovery_copy(tmp_path, m
     from rekounts.history import History
 
     db = tmp_path / "history.db"
-    db.write_bytes(b"damaged")
+    db.mkdir()                                    # cannot be opened as a file
     monkeypatch.setattr("rekounts.history.default_history_path", lambda: db)
     history = History.for_app(True, Mock())
     try:
@@ -40,6 +40,33 @@ def test_temporary_history_does_not_count_as_a_durable_recovery_copy(tmp_path, m
         assert history.page()[0]["cleaned_text"] == "Word"
     finally:
         history.close()
+
+
+def test_quitting_lets_the_last_dictation_arrive():
+    # Quit right after letting go of the key: the text was on its way and gone.
+    calls, state = [], types.SimpleNamespace(name="RECORDING")
+
+    def process_events():
+        calls.append("events")
+        if len(calls) == 3:
+            state.name = "IDLE"
+
+    def stop():
+        calls.append("stop")
+        state.name = "PROCESSING"
+
+    controller = types.SimpleNamespace(
+        stop_recording=stop, sm=types.SimpleNamespace(state=state))
+    app_main._finish_last_dictation(controller, process_events)
+    # The final round delivers words that were still queued for the note pad.
+    assert calls == ["stop", "events", "events", "events"]
+
+
+def test_quitting_does_not_wait_forever():
+    controller = types.SimpleNamespace(
+        stop_recording=lambda: None,
+        sm=types.SimpleNamespace(state=types.SimpleNamespace(name="PROCESSING")))
+    app_main._finish_last_dictation(controller, lambda: None, limit=0.05)
 
 
 @pytest.fixture
