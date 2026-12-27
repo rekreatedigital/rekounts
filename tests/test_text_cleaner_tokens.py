@@ -147,6 +147,26 @@ def test_right_as_a_filler_is_still_removed():
 
 
 @pytest.mark.parametrize("sentence", [
+    r"Open .\scripts\run.ps1 in the editor.",
+    "Check ./run.sh before you deploy.",
+    "Check .gitconfig before you deploy.",
+    "Can you send me .DS_Store today?",
+    "I found .python-version in the backup.",
+    "Can you send me .flac today?",
+    "Call .strip() in the handler.",
+    "Search for !isReady first.",
+    "Try :hover instead.",
+    "Check a!b.txt before you deploy.",
+    "Search for foo?bar:baz first.",
+    "https://localhost:3000 is down.",
+    "localhost:3000 is down.",
+    "The key is case sensitive. foo() should work.",
+])
+def test_paths_extensions_and_code_survive_spacing_and_case(sentence):
+    assert app_cleaner().clean(sentence) == sentence
+
+
+@pytest.mark.parametrize("sentence", [
     'He said "um" twice.',
     "She wrote “uh” on the board.",
     "The word ‘hmm’ is in the transcript.",

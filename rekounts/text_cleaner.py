@@ -164,14 +164,17 @@ def _repeat_length(out, tokens, i):
 
 
 # --------------------------------------------------------- spacing & capitals
-# Whitespace before punctuation that never starts a token.
-_STRANDED_PUNCTUATION = re.compile(r"\s+([,!?;:])(?=\s|$|[^\W\d_]|[\"'\u201d\u2019)])")
+# A comma can be stranded against the next word ("hello ,world").
+# Preserve prefixes such as :hover and !enabled.
+_STRANDED_PUNCTUATION = re.compile(
+    r"\s+(,(?=[^\W\d_])|[,!?;:](?=\s|$|[\"'\u201d\u2019)]))")
 # Whitespace before a lone period. ".5" and "..." start with one on purpose,
 # and so do the names below, so those are decided in _attach_period.
-_STRANDED_PERIOD = re.compile(r"\s+\.(?![.\d])(\w*)")
+_STRANDED_PERIOD = re.compile(r"\s+\.(?![.\d/\\])(\w*)")
 _DOT_NAMES = frozenset("""
     env gitignore gitattributes dockerignore npmrc nvmrc bashrc zshrc profile
     htaccess editorconfig prettierrc eslintrc babelrc vscode github cursor claude
+    gitconfig vimrc zprofile eslintignore prettierignore idea pem heic flac split
     ssh aws config cache venv git net com org ph io ai app dev co edu gov
     json yaml yml toml ini cfg conf xml csv tsv txt md rst log pdf doc docx xls
     xlsx ppt pptx html htm css scss js jsx ts tsx mjs cjs py ipynb rb go rs java
@@ -184,7 +187,8 @@ def _attach_period(m):
     word = m.group(1)
     if not word:
         return "."                          # "done ." -> "done."
-    if word.lower() in _DOT_NAMES:
+    if (word.lower() in _DOT_NAMES or "_" in word
+            or m.string.startswith(("(", "-", "/", "\\"), m.end())):
         return m.group(0)                   # "the .env file" is spelled that way
     return ". " + word                      # "it works .yes" -> "it works. yes"
 
@@ -193,10 +197,10 @@ def _attach_period(m):
 # colons are absent on purpose: they are the ones that live inside tokens.
 _GLUED_WORDS = re.compile(r"(?<=[^\W\d_])([,;!?])(?=[^\W\d_])")
 # Inside these even a comma or "?" is part of the address.
-_ADDRESS_LIKE = re.compile(r"://|^www\.|[@/\\=]")
+_ADDRESS_LIKE = re.compile(r"^www\.|[:@/\\=]|\w\.\w")
 # A first "word" that is really a file, address or identifier: capitalizing it
 # would change what it refers to.
-_IS_NAME_NOT_WORD = re.compile(r"\w[._@\\]\w")
+_IS_NAME_NOT_WORD = re.compile(r"\w[._@\\]\w|://|:\d|\w\(")
 # Text ending like this has not finished a sentence: an ellipsis, dotted
 # initials (a.m., e.g., U.S., Ph.D.) or an everyday abbreviation. The model's own
 # capital or lowercase letter is then the better evidence, so it is kept. "no."
