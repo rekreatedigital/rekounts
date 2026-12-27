@@ -55,7 +55,7 @@ which no live recording can match.
 | | Wrong words |
 | --- | --- |
 | Nano, best case | 5.6% |
-| **Nano, prepared in pieces while talking** | **5.9%** |
+| **Nano, prepared in pieces while talking** | **6.0%** |
 | Whisper small, best case | 7.7% |
 
 ### Waiting after you stop
@@ -78,9 +78,13 @@ just as a piece is being prepared: about one second.
 ### When nobody speaks
 
 Of 80 pauses cut out of the same recordings, `small` wrote something for none and
-Nano for 3 (54 before the check that a second detector has to agree). All 36
-one-line dictations read by two synthetic voices ("Thanks!", "Stop.", "Meet me at
-3:30 p.m.") arrive with both models.
+Nano for 4 (54 before the check that a second detector has to agree). In 3 of the
+4 the detector does hear a voice.
+
+The check must not cost a real answer. All 36 one-line dictations read by two
+synthetic voices ("Thanks!", "Stop.", "Meet me at 3:30 p.m.") arrive with both
+models. So do 42 real utterances of about a second, cut out of the recordings and
+played softly beside a loud key click, in all six arrangements tried.
 
 ## What changed
 

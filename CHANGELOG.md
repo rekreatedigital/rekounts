@@ -32,7 +32,21 @@ there.
 - Dictionary words need their "Sounds like" with this model. The Dictionary page
   says so now.
 - `small` is still the default. Nothing changes until you pick Nano.
-- Changing the model no longer keeps the old one in memory until you restart.
+
+### Changing the model or the language
+
+- Rekounts says which model it really uses. When a new model could not be
+  downloaded, it announced that one as ready while another was in use.
+- Changing it several times in a row ends with your last choice, without loading
+  the ones in between, and no longer keeps the old model in memory until you
+  restart.
+- A language picked in the tray now shows in Settings too. Before, picking the
+  previous one there did nothing.
+- If the chosen model is damaged or cannot be reached when Rekounts starts, it
+  uses another one that is installed, and tells you.
+- A custom Whisper folder without its `tokenizer.json` is refused. The speech
+  library would have fetched that file from huggingface.co, and this app only
+  downloads from its own release page.
 
 ### Typos that Rekounts made by itself
 

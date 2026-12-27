@@ -50,12 +50,12 @@ _PADDING_MS = 400
 # A second this much quieter than the speech around it may be a silence.
 _QUIET_SHARE = 0.25
 
-# Given nothing but room noise this model writes "Okay." or "Thank you." more
-# often than not, and it sounds sure of itself. It gives itself away by the chance
-# it saw for "nobody spoke": at least this much in 32 of 33 such cases. But 15 of
-# 161 real short utterances, spoken softly or beside a loud key click, got there
-# too, so the silence detector has to agree before a word is dropped.
-_MAYBE_NOBODY = 5e-5
+# Given nothing but room noise this model often writes "Okay." or "Thank you.",
+# and it sounds sure of itself. It gives itself away by the chance it saw for
+# "nobody spoke": at least this much in 39 of 40 such cases. But 23 of 161 real
+# short utterances, spoken softly or beside a loud key click, got there too, so
+# the silence detector has to agree before a word is dropped.
+_MAYBE_NOBODY = 2.5e-5
 
 
 @dataclass(frozen=True)
