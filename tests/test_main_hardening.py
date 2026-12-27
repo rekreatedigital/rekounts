@@ -473,11 +473,11 @@ def test_the_model_to_load_depends_on_the_language_too():
 
 def test_each_model_is_run_by_its_own_engine():
     from rekounts.nano_transcriber import NanoTranscriber
-    from rekounts.transcriber import Transcriber
+    from rekounts.transcriber import Transcriber, engine_class
 
-    assert app_main.engine_class("cohere-nano") is NanoTranscriber
-    assert app_main.engine_class("small") is Transcriber
-    assert app_main.engine_class("D:/my/own/model") is Transcriber
+    assert engine_class("cohere-nano") is NanoTranscriber
+    assert engine_class("small") is Transcriber
+    assert engine_class("D:/my/own/model") is Transcriber
 
 
 def test_both_engines_can_load_after_qt():

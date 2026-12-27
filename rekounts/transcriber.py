@@ -8,6 +8,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from rekounts import models
+
 log = logging.getLogger(__name__)
 
 # Phrases Whisper commonly hallucinates from silence, breath or background noise.
@@ -751,3 +753,12 @@ class Transcriber:
                     silence, language=self._current_language(), beam_size=1)[0])
         except Exception as e:
             log.warning("warm-up failed (non-fatal): %s", e)
+
+
+def engine_class(model):
+    """The class that runs this model: a manifest name, or a folder of the
+    user's own, which is always Whisper."""
+    if models.engine(model) == "nano":
+        from rekounts.nano_transcriber import NanoTranscriber
+        return NanoTranscriber
+    return Transcriber

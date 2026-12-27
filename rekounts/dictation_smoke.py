@@ -46,8 +46,10 @@ class ReplayRecorder:
 
 def run(model_dir, audio_file):
     from rekounts import __version__
-    from rekounts.transcriber import Transcriber
-    transcriber = Transcriber(str(model_dir), "cpu", "en", beam_size=5)
+    from rekounts.transcriber import engine_class
+    # The folder is named after the model, and the model decides the engine.
+    transcriber = engine_class(Path(model_dir).name)(
+        str(model_dir), "cpu", "en", beam_size=5)
     transcriber.warm_up()
     from faster_whisper import decode_audio
     clip = decode_audio(str(audio_file), sampling_rate=16000)
@@ -80,6 +82,7 @@ def run(model_dir, audio_file):
         assert controller.sm.state.name == "IDLE", "Pipeline did not return to idle"
         return {"status": "passed", "version": __version__,
                 "platform": platform.system(), "architecture": platform.machine(),
+                "engine": type(transcriber).__name__,
                 "device": transcriber.device, "deliveries": len(delivered),
                 **controller.last_timings}
     finally:

@@ -15,7 +15,7 @@ from rekounts.controller import AppController
 from rekounts.hotkey_manager import HotkeyManager, hotkey_warning
 from rekounts.text_cleaner import TextCleaner
 from rekounts.text_inserter import TextInserter
-from rekounts.transcriber import Transcriber
+from rekounts.transcriber import engine_class
 
 # NOTE: PySide6 and the ui.* modules (which import PySide6) are intentionally
 # NOT imported at module top. Importing PySide6 loads Qt's bundled runtime
@@ -328,14 +328,6 @@ def wanted_model(cfg):
     too: a model that does not know it hands over to one that does."""
     return (models.model_for(cfg.get("model"), cfg.get("language")),
             cfg.get("device"))
-
-
-def engine_class(model):
-    """The Transcriber class that runs this model."""
-    if models.engine(model) == "nano":
-        from rekounts.nano_transcriber import NanoTranscriber
-        return NanoTranscriber
-    return Transcriber
 
 
 def load_native_libraries():
