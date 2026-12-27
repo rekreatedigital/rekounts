@@ -568,6 +568,8 @@ class DecodeOptions:
     hotwords: str | None
     # Leave out hesitations while transcribing. Only the Nano engine can.
     clean: bool = False
+    # Nano applies its silence filter while preparing each piece.
+    filter_silence: bool = True
 
 
 class TranscriptionCancelled(Exception):

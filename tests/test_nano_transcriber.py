@@ -651,3 +651,18 @@ def test_silence_after_speech_is_judged_without_the_speech_before_it():
         audio, options, previous=Segment("Word1 to word8."), lead=OVERLAP_SAMPLES)
     assert [n for n, _, _ in script.calls] == [6 * RATE]
     assert trans.finalize_segments(segments, options) == "Word1 to word8."
+
+
+def test_phantom_filter_off_preserves_nano_output():
+    trans = engine(EmptyRoom(.0001), filter_provider=lambda: False)
+    assert trans.transcribe(np.zeros(RATE, dtype="float32")) == "Okay."
+
+
+def test_turning_off_the_filter_recovers_already_prepared_nano_output():
+    script = EmptyRoom(.0001)
+    script.audio = np.zeros(20 * RATE, dtype="float32")
+    session, audio = record(script, 20)
+    session.stop()
+    session.join()
+    session.transcriber.filter_provider = lambda: False
+    assert session.finish(audio) == "Okay."

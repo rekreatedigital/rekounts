@@ -217,7 +217,8 @@ class NanoTranscriber(Transcriber):
         # changing that setting must not discard what is already prepared.
         return DecodeOptions(
             self._current_language(), 1, None,
-            clean=bool(self._from_provider(self.clean_provider, True, "clean")))
+            clean=bool(self._from_provider(self.clean_provider, True, "clean")),
+            filter_silence=self._filter_enabled())
 
     def decode_segments(self, audio, options, cancel=None, *, previous=None,
                         lead=0):
@@ -233,7 +234,8 @@ class NanoTranscriber(Transcriber):
                 speech, options.language, clean=options.clean, cancelled=cancelled)
             if cancelled():
                 raise TranscriptionCancelled()
-            if text and no_speech >= _MAYBE_NOBODY and _nobody_speaks(speech):
+            if (options.filter_silence and text and no_speech >= _MAYBE_NOBODY
+                    and _nobody_speaks(speech)):
                 log.info("nobody speaks here; dropping what was written for it")
                 text = ""
             return text, no_speech
