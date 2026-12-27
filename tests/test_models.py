@@ -444,3 +444,13 @@ def test_two_switches_to_the_same_missing_model_share_download(
         release.set()
         assert first.result() == other.result()
     assert not second.is_set(), "concurrent writers share the same .part files"
+
+
+def test_offline_startup_does_not_wait_again_after_the_final_failure(
+        tmp_path, fake_manifest, served, monkeypatch):
+    served["fail_first"] = models._RETRIES
+    delays = []
+    monkeypatch.setattr(models.time, "sleep", delays.append)
+    with pytest.raises(RuntimeError):
+        models.download_model("testmodel", fake_manifest, tmp_path / "testmodel")
+    assert len(delays) == models._RETRIES - 1

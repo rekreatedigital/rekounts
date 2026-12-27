@@ -457,7 +457,8 @@ def download_model(name, spec, dest, on_progress=None):
                 last_err = e
                 log.warning("%s/%s download attempt %d/%d failed: %s",
                             name, filename, attempt, _RETRIES, e)
-                time.sleep(min(2 ** attempt, 10))
+                if attempt < _RETRIES:
+                    time.sleep(min(2 ** attempt, 10))
         else:
             raise RuntimeError(
                 f"could not download {name}/{filename} from {url}: {last_err}")
