@@ -518,11 +518,31 @@ def test_the_update_toast_is_clickable_and_opens_the_release_page(updater, githu
     monkeypatch.setattr(tray_mod.threading, "Thread",
                         lambda target, args=(), daemon=None: _Inline(target, args))
 
-    github.release = {"tag_name": "v0.9.0", "html_url": "https://example.test/rel"}
+    page = f"https://github.com/{GITHUB_REPO}/releases/tag/v0.9.0"
+    github.release = {"tag_name": "v0.9.0", "html_url": page}
     updater._fetch_latest()
     updater.tray.messageClicked.emit()
 
-    assert opened == ["https://example.test/rel"]
+    assert opened == [page]
+
+
+@pytest.mark.parametrize("forged", [
+    r"C:\Windows\System32\calc.exe",          # Windows would start it
+    "file:///C:/Windows/System32/calc.exe",
+    "https://example.test/Rekounts-Setup.exe",
+    f"https://github.com.example.test/{GITHUB_REPO}/releases",
+    "https://github.com/someone-else/rekounts/releases",
+])
+def test_the_update_toast_opens_nothing_but_our_own_page(updater, github, monkeypatch,
+                                                         forged):
+    opened = []
+    monkeypatch.setattr(tray_mod.webbrowser, "open", opened.append)
+    monkeypatch.setattr(tray_mod.threading, "Thread",
+                        lambda target, args=(), daemon=None: _Inline(target, args))
+    github.release = {"tag_name": "v0.9.0", "html_url": forged}
+    updater._fetch_latest()
+    updater.tray.messageClicked.emit()
+    assert opened == [f"https://github.com/{GITHUB_REPO}/releases/latest"]
 
 
 class _Inline:

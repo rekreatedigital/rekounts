@@ -390,7 +390,11 @@ class TrayApp:
             return
 
         tag = (data.get("tag_name") or "").strip()
-        page = (data.get("html_url") or "").strip() or RELEASES_PAGE.format(slug=slug)
+        page = (data.get("html_url") or "").strip()
+        # A click hands this to Windows, which starts programs just as happily as
+        # it opens web pages. So nothing but our own page, whatever the answer says.
+        if not page.startswith(f"https://github.com/{slug}/"):
+            page = RELEASES_PAGE.format(slug=slug)
         latest = parse_version(tag)
         current = parse_version(__version__)
 
