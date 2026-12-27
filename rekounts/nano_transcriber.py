@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 OVERLAP_SAMPLES = 4 * SAMPLE_RATE
 # How much new speech to collect before preparing it during a recording. Longer
 # pieces read slightly better, shorter ones leave less to do at the end; at 20 s
-# the text is as good as uncut and the last piece takes well under a second.
+# the text is as good as uncut and the last piece takes about half a second.
 PIECE_SAMPLES = 20 * SAMPLE_RATE
 # More words than anyone says in the overlap, so the shared run is always inside.
 _SEAM_WORDS = 28

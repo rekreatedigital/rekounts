@@ -58,6 +58,30 @@ which no live recording can match.
 | **Nano, prepared in pieces while talking** | **5.9%** |
 | Whisper small, best case | 7.7% |
 
+### Waiting after you stop
+
+The whole app, fed at real speaking speed on a Ryzen 7 7800X3D, CPU only. The
+speech has few pauses, which is the hard case for 0.4.4.
+
+| Talking time | 0.4.4 with `small` | Nano |
+| --- | --- | --- |
+| 5 s | 1.48 s | 0.20 s |
+| 15 s | 1.88 s | 0.57 s |
+| 30 s | 4.24 s | 0.55 s |
+| 60 s | 7.04 s | 1.25 s |
+| 90 s | 6.61 s | 0.53 s |
+
+A 30 minute dictation (fed faster than real time) left 0.4 s of waiting and used
+no more memory at the end than after five minutes. The worst case is stopping
+just as a piece is being prepared: about one second.
+
+### When nobody speaks
+
+Of 80 pauses cut out of the same recordings, `small` wrote something for none and
+Nano for 3 (54 before the check that a second detector has to agree). All 36
+one-line dictations read by two synthetic voices ("Thanks!", "Stop.", "Meet me at
+3:30 p.m.") arrive with both models.
+
 ## What changed
 
 ### Branch `fix/typos-freeze-mic`

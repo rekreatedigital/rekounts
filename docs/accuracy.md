@@ -37,7 +37,7 @@ more than the absolute numbers:
 
 | Model | Relative speed (CPU) | Good for |
 | --- | --- | --- |
-| `cohere-nano` | ~0.03× (fastest) | English |
+| `cohere-nano` | ~0.04× (fastest) | English |
 | `base` | ~0.09× | old/weak machines, quick notes |
 | `small` | ~0.20× (**default**) | the everyday sweet spot on CPU |
 | `medium` | ~0.6–0.7× | more accuracy when you'll wait a beat |
