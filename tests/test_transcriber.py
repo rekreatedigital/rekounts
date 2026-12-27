@@ -66,6 +66,16 @@ def test_join_capital_I_is_no_sentence_evidence():
     assert join_segments(["and then", "I'm off"]) == "and then I'm off"
 
 
+def test_join_does_not_end_a_sentence_on_a_word_that_cannot_end_one():
+    # A capital after "to" or "the" is a name, not a new sentence.
+    assert (join_segments(["please send this to", "Maria in Manila"])
+            == "please send this to Maria in Manila")
+    assert (join_segments(["we met with the", "Nomos team"])
+            == "we met with the Nomos team")
+    assert (join_segments(["it is because", "Claude said so"])
+            == "it is because Claude said so")
+
+
 def test_join_stutter_seam_is_left_for_the_repeat_collapse():
     # the right side restarts the left side's words: that's a stutter for the
     # cleaner's repeat collapse, and a period here would hide it from that pass

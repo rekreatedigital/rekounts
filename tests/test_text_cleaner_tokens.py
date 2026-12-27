@@ -1,0 +1,146 @@
+"""The cleanup must never damage something the speech model got right.
+
+Measured over 367 real dictations before this file existed: the model never once
+left out the space after a sentence, but the pass that "repaired" that spacing
+split every decimal, version, thousands separator, web address, file name and
+abbreviation it met, and turned "..." into ". . .". One dictation in five was
+pasted with at least one typo the app had made by itself.
+
+Every sentence below is something a person says out loud, run through the app's
+real default settings.
+"""
+import pytest
+
+from rekounts.config import DEFAULTS
+from rekounts.text_cleaner import TextCleaner
+
+
+def app_cleaner():
+    """Built the way __main__ builds it, from the shipped defaults."""
+    return TextCleaner(
+        DEFAULTS["strip_fillers"], DEFAULTS["auto_capitalize"],
+        DEFAULTS["fix_punctuation_spacing"],
+        collapse_repeats=DEFAULTS["collapse_repeats"],
+        strip_discourse_fillers=DEFAULTS["strip_discourse_fillers"])
+
+
+@pytest.mark.parametrize("sentence", [
+    # numbers
+    "Ask GPT Astra 6.3 to check your work.",
+    "We shipped v0.4.4 last month.",
+    "It costs 1,500 pesos, or 2,000,000 for all of them.",
+    "Meet me at 3:30, or at 10:45 PM.",
+    "The ratio is 16:9 and the score was 3-2.",
+    "It grew by .5 percent.",
+    # addresses, files and code
+    "Go to rekounts.com and download it.",
+    "Go to https://rekounts.com/preview.html?tab=a,b#changes now.",
+    "Send it to hello.there@example.com today.",
+    "Open config.json, main.py and report.PDF next.",
+    "Add it to the .env file and the .gitignore file.",
+    "It is a .NET app using Node.js and Next.js.",
+    "Save it in C:\\Users\\me\\notes.txt please.",
+    "Run it on localhost:3000 first.",
+    "Call Math.max or String.Format there.",
+    # abbreviations
+    "Be there at 9 a.m. tomorrow or 5 p.m. on Friday.",
+    "Use a fruit, e.g. an apple, i.e. something sweet.",
+    "She works in the U.S. for a Ph.D. student.",
+    "Ask Mr. Cruz and Dr. Reyes vs. the others, etc. and so on.",
+    # punctuation the model writes on purpose
+    "And then... Or do not delete it.",
+    "I was thinking... maybe tomorrow.",
+    "Really?! Yes!! It works.",
+    "He said \"stop.\" Then he left.",
+    "\"Are you coming?\" she asked.",
+    "\"Stop!\" he said, and left.",
+])
+def test_a_correct_sentence_comes_out_untouched(sentence):
+    assert app_cleaner().clean(sentence) == sentence
+
+
+@pytest.mark.parametrize("sentence", [
+    "config.json is missing.",
+    "rekounts.com is live.",
+    "npm_config is set.",
+])
+def test_a_file_or_address_at_the_start_is_not_capitalized(sentence):
+    # "Config.json" is a different file on a Mac or a server.
+    assert app_cleaner().clean(sentence) == sentence
+
+
+def test_spacing_repairs_that_cannot_hurt_a_token_still_happen():
+    c = app_cleaner()
+    assert c.clean("Hello ,world") == "Hello, world"
+    assert c.clean("First;second") == "First; second"
+    assert c.clean("Stop!Now") == "Stop! Now"
+    assert c.clean("Is it done ? Yes .") == "Is it done? Yes."
+    assert c.clean("Too   many    spaces") == "Too many spaces"
+
+
+def test_a_lowercase_word_after_a_stranded_period_is_still_a_new_sentence():
+    # Unlike ".env", an ordinary word never starts with a dot.
+    assert app_cleaner().clean("It works .yes") == "It works. Yes"
+
+
+def test_a_sentence_after_a_removed_filler_is_still_capitalized():
+    assert (app_cleaner().clean("It is 6.3 now. Um, that is new.")
+            == "It is 6.3 now. That is new.")
+
+
+def test_no_is_a_word_before_it_is_an_abbreviation():
+    assert app_cleaner().clean("I said no. Um, then we left.") == "I said no. Then we left."
+
+
+def test_and_or_still_opens_a_sentence_with_a_capital():
+    assert app_cleaner().clean("and/or we wait") == "And/or we wait"
+
+
+def test_accented_words_get_the_same_repairs():
+    assert app_cleaner().clean("Oui ,\u00e9videmment") == "Oui, \u00e9videmment"
+
+
+# ------------------------------------------------------------ repeated numbers
+@pytest.mark.parametrize("sentence", [
+    "My number is zero nine one seven five five five zero one two three.",
+    "The code is 5 5 5 1 1 2.",
+    "Dial one two three one two three.",
+    "Use a triple A battery and the T T S voice.",
+])
+def test_repeated_digits_are_data_not_a_stutter(sentence):
+    # "five five five" used to be collapsed to "five": a wrong phone number.
+    assert app_cleaner().clean(sentence) == sentence
+
+
+@pytest.mark.parametrize("sentence", [
+    "I had had enough of it.",
+    "It was a long long time ago.",
+    "It is a win win situation.",
+    "Nous nous sommes parlé hier.",          # grammatical French, not a stutter
+    "Pumapasok siya araw araw.",             # Tagalog "every day"
+])
+def test_repeats_that_are_grammar_survive(sentence):
+    assert app_cleaner().clean(sentence) == sentence
+
+
+def test_real_stutters_are_still_collapsed():
+    c = app_cleaner()
+    assert c.clean("I want to I want to go") == "I want to go"
+    assert c.clean("The the page is is broken") == "The page is broken"
+    # A number inside a restarted phrase does not make the phrase data.
+    assert c.clean("I have two I have two dogs") == "I have two dogs"
+    assert c.clean("In version 2 in version 2 we fixed it") == "In version 2 we fixed it"
+
+
+# ---------------------------------------------------------- "right" as a direction
+@pytest.mark.parametrize("sentence", [
+    "Go left, right, then left.",
+    "The options are up, down, right, and center.",
+    "Turn left. Right, then straight.",
+])
+def test_right_as_a_direction_is_not_a_filler(sentence):
+    assert app_cleaner().clean(sentence) == sentence
+
+
+def test_right_as_a_filler_is_still_removed():
+    assert app_cleaner().clean("We won, right, and moved on.") == "We won, and moved on."
