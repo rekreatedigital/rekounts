@@ -92,8 +92,12 @@ def _is_literal(m) -> bool:
     # on a long transcript of repeated navigation instructions.
     before = re.findall(r"\w+", m.string[max(0, m.start() - 96):m.start()].lower())[-4:]
     after = re.findall(r"\w+", m.string[m.end():m.end() + 96].lower())[:4]
-    cues = _DIRECTION_WORDS if word == "right" else _SOCIAL_ACTIONS
-    return not cues.isdisjoint(before + after)
+    if word == "like":
+        # Look only at adjacent list items, allowing "like, and share".
+        if after[:1] == ["and"]:
+            after = after[1:]
+        return not _SOCIAL_ACTIONS.isdisjoint(before[-1:] + after[:1])
+    return not _DIRECTION_WORDS.isdisjoint(before + after)
 
 
 def _drop_filler(m):

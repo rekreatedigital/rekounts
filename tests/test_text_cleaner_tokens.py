@@ -146,6 +146,12 @@ def test_right_as_a_filler_is_still_removed():
     assert app_cleaner().clean("We won, right, and moved on.") == "We won, and moved on."
 
 
+def test_social_word_outside_a_list_does_not_protect_a_hedge():
+    c = app_cleaner()
+    assert c.clean("It was, like, my first comment.") == "It was, my first comment."
+    assert c.clean("I had to share it, like, yesterday.") == "I had to share it, yesterday."
+
+
 @pytest.mark.parametrize(("sentence", "expected"), [
     ("Go. No. Um, next.", "Go. No. Next."),
     ("She sat. Um, then she left.", "She sat. Then she left."),
