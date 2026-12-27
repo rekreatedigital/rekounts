@@ -647,6 +647,10 @@ class SettingsPage(QtWidgets.QWidget):
              ("Medium — more accurate, slower", "medium")],
             self.config.get("model"),
             self._model_changed)
+        if self.model.findData(self.config.get("model")) < 0:
+            self.model.setPlaceholderText("From config.json")
+            with QtCore.QSignalBlocker(self.model):
+                self.model.setCurrentIndex(-1)
         self.model_row = sec.add(SettingsRow(
             "Speech model", self.model, self._MODEL_HINT))
 

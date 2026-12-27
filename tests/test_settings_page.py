@@ -348,6 +348,17 @@ def test_settings_offers_no_insertion_mode_control(page):
         assert "keystroke" not in values
 
 
+@pytest.mark.parametrize("name", ["my/own/model", "retired-model"])
+def test_custom_or_unknown_model_does_not_select_nano(app, cfg, history, monkeypatch, name):
+    monkeypatch.setattr("rekounts.ui.settings_page.microphone_options", list)
+    cfg.set("model", name)
+    page = SettingsPage(cfg, history, on_saved=lambda: None)
+    assert page.model.currentData() != "cohere-nano"
+    page.model.setCurrentIndex(page.model.findData("cohere-nano"))
+    assert cfg.get("model") == "cohere-nano"
+    page.deleteLater()
+
+
 def test_model_dropdown_offers_exactly_the_published_models(page):
     # The dropdown must only offer models the release-host manifest can serve;
     # distil-large-v3 / large-v3-turbo rejoin it once their files are published.
