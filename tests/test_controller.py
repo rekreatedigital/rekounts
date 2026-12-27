@@ -1,3 +1,5 @@
+import threading
+
 import numpy as np
 import pytest
 
@@ -571,17 +573,129 @@ def test_start_recording_reports_success():
     assert ctrl.start_recording() is True
 
 
-def test_start_recording_refuses_while_processing():
-    # RECORDING can only be entered from IDLE. While PROCESSING the previous
-    # clip the start is refused — and the hotkey gesture needs to hear that, or
-    # it latches a gesture around a recording that does not exist.
-    pending = []
-    ctrl, *_ = build(run_async=pending.append)   # hold processing open
+class _Talk:
+    """Two dictations through real threads. The model finishes when told to."""
+
+    def __init__(self):
+        self.log, self.release = [], {1: threading.Event(), 2: threading.Event()}
+        self.taken = threading.Event()        # the first recording is handed over
+        self.taken.set()
+        self.jobs, self.states, talk = [], [], self
+
+        class Mic(FakeRecorder):
+            n = 0
+
+            def start(self):
+                self.n += 1
+                talk.log.append(f"mic {self.n} on")
+
+            def stop(self):
+                n = self.n
+                talk.taken.wait(5)
+                talk.log.append(f"mic {n} off")
+                return np.full(16000, n, dtype="float32")
+
+            def cancel(self):
+                talk.log.append(f"mic {self.n} discarded")
+
+        class Model:
+            def transcribe(self, audio):
+                n = 1 if len(talk.log) and "text 1" not in talk.log else 2
+                talk.release[n].wait(5)
+                return f"text {n}"
+
+        def run(job):
+            thread = threading.Thread(target=job, daemon=True)
+            self.jobs.append(thread)
+            thread.start()
+
+        self.ctrl = AppController(
+            Mic(None), Model(), TextCleaner(False, False, False),
+            type("I", (), {"insert": lambda s, t: talk.log.append(t)})(),
+            run_async=run, on_state=self.states.append, filter_hallucinations=False)
+
+    def finish(self):
+        for job in self.jobs:
+            job.join(5)
+            assert not job.is_alive()
+
+
+def test_talking_on_while_the_last_text_is_written():
+    # A press during that time used to be ignored without a sign, up to 15 s
+    # with the slower model, and everything said in it was lost.
+    talk = _Talk()
+    ctrl = talk.ctrl
     ctrl.start_recording()
     ctrl.stop_recording()
+    assert ctrl.start_recording() is True
+    ctrl.stop_recording()
     assert ctrl.sm.state == DictationState.PROCESSING
-    assert ctrl.start_recording() is False
-    assert ctrl.sm.state == DictationState.PROCESSING
+    talk.release[2].set()                     # even if the second were ready first
+    talk.release[1].set()
+    talk.finish()
+    assert talk.log == ["mic 1 on", "mic 1 off", "mic 2 on", "mic 2 off",
+                        "text 1", "text 2"]
+    assert ctrl.sm.state == DictationState.IDLE
+    assert talk.states == ["recording", "processing", "recording", "processing", "idle"]
+
+
+def test_a_text_that_arrives_does_not_end_the_next_recording():
+    talk = _Talk()
+    talk.ctrl.start_recording()
+    talk.ctrl.stop_recording()
+    talk.ctrl.start_recording()
+    talk.release[1].set()
+    talk.finish()
+    assert talk.log[-1] == "text 1"
+    assert talk.ctrl.sm.state == DictationState.RECORDING
+
+
+def test_the_next_recording_waits_for_the_microphone():
+    # Started a moment earlier, the end of the first recording would close the
+    # microphone the second one had just opened.
+    talk = _Talk()
+    talk.taken.clear()
+    talk.ctrl.start_recording()
+    talk.ctrl.stop_recording()
+    press = threading.Thread(target=talk.ctrl.start_recording, daemon=True)
+    press.start()
+    press.join(0.05)
+    assert talk.log == ["mic 1 on"]
+    talk.taken.set()
+    press.join(5)
+    assert talk.log == ["mic 1 on", "mic 1 off", "mic 2 on"]
+
+
+@pytest.mark.parametrize("first_is_done", [False, True])
+def test_cancelling_the_next_recording_keeps_the_last_text(first_is_done):
+    talk = _Talk()
+    talk.ctrl.start_recording()
+    talk.ctrl.stop_recording()
+    talk.ctrl.start_recording()
+    if first_is_done:
+        talk.release[1].set()
+        talk.finish()
+    talk.ctrl.cancel_recording()
+    # Not "idle" while a text is still on its way: Quit waits for that.
+    assert talk.ctrl.sm.state == (
+        DictationState.IDLE if first_is_done else DictationState.PROCESSING)
+    talk.release[1].set()
+    talk.finish()
+    assert "text 1" in talk.log and "text 2" not in talk.log
+    assert talk.ctrl.sm.state == DictationState.IDLE
+
+
+def test_a_dead_microphone_does_not_hide_the_text_on_its_way():
+    talk = _Talk()
+    talk.ctrl.start_recording()
+    talk.ctrl.stop_recording()
+    talk.ctrl.recorder.start = lambda: 1 / 0
+    assert talk.ctrl.start_recording() is False
+    assert talk.ctrl.sm.state == DictationState.PROCESSING
+    talk.release[1].set()
+    talk.finish()
+    assert "text 1" in talk.log
+    assert talk.ctrl.sm.state == DictationState.IDLE
 
 
 def test_start_recording_reports_failure_on_microphone_error():

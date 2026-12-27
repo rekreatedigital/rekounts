@@ -1182,17 +1182,21 @@ class TextInserter:
         keys set by hand; see the module docstring's table.
     backend:
         Injectable platform backend (for tests). Defaults to the platform backend.
+    still_dictating:
+        Callable -> bool: the user is talking again. The hotkey may be held for
+        that, so the text waits for as long as it takes.
     """
 
     def __init__(self, mode="paste", restore_delay=0.2, *, key_delay=0.0,
                  modifier_timeout=2.0, on_notice=None, backend=None,
-                 long_text_via_paste=True):
+                 long_text_via_paste=True, still_dictating=None):
         self.mode = mode
         self.long_text_via_paste = long_text_via_paste
         self.restore_delay = restore_delay
         self.key_delay = key_delay
         self.modifier_timeout = modifier_timeout
         self.on_notice = on_notice
+        self.still_dictating = still_dictating or (lambda: False)
         self.backend = backend if backend is not None else _make_backend()
 
     # -- public -------------------------------------------------------------
@@ -1283,7 +1287,9 @@ class TextInserter:
         deadline = started + limit
         released = True
         while self.backend.modifiers_down():
-            if time.monotonic() >= deadline:
+            if self.still_dictating():
+                deadline = time.monotonic() + limit
+            elif time.monotonic() >= deadline:
                 log.warning("modifiers still held after %.2fs of waiting", limit)
                 released = False
                 break

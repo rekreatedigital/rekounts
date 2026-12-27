@@ -709,7 +709,7 @@ def _apply_preroll(recorder, enabled, seconds, is_recording):
     return True
 
 
-def _build_inserter(cfg):
+def _build_inserter(cfg, still_dictating=None):
     """Build the TextInserter the app inserts with, from config.
 
     One place, because it is built twice (startup and every Save) and the two
@@ -717,7 +717,8 @@ def _build_inserter(cfg):
     """
     return TextInserter(
         mode=cfg.get("insertion_mode"),
-        long_text_via_paste=bool(cfg.get("long_text_via_paste")))
+        long_text_via_paste=bool(cfg.get("long_text_via_paste")),
+        still_dictating=still_dictating)
 
 
 def _show_fatal_dialog(tb: str):
@@ -1055,7 +1056,10 @@ def _run():
             recorder.arm()
         except Exception as e:
             log.warning("pre-roll arm failed (non-fatal): %s", e)
-    inserter = _build_inserter(cfg)
+    def still_dictating():
+        return controller.is_recording()
+
+    inserter = _build_inserter(cfg, still_dictating)
 
     # 2) Now it is safe to import and initialize Qt.
     from PySide6 import QtCore, QtWidgets
@@ -1316,7 +1320,8 @@ def _run():
         # Re-wrapped, because this rebuilds the inserter: dropping the router
         # here would silently stop routing dictation to the pad after the first
         # unrelated settings change.
-        controller.inserter = ScratchpadRouter(scratchpad, _build_inserter(cfg))
+        controller.inserter = ScratchpadRouter(
+            scratchpad, _build_inserter(cfg, still_dictating))
         controller.filter_hallucinations = cfg.get("filter_hallucinations")
         # Reschedules the running cap timer (and its warning) from elapsed time,
         # so a mid-recording change keeps the interval and the notice in step.
