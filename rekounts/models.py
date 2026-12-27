@@ -403,6 +403,9 @@ def _http_download(url, part_path, expected_size, on_bytes):
                     break
                 fh.write(block)
                 on_bytes(len(block))
+                have += len(block)
+                if have > expected_size:
+                    raise ModelVerificationError("more data than the file holds")
 
 
 def download_model(name, spec, dest, on_progress=None):
