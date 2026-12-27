@@ -906,7 +906,7 @@ def _run():
     # Filled in as the UI comes up; see PendingApplies.
     pending = PendingApplies()
 
-    def build_transcriber(name, device, notify=None):
+    def build_transcriber(name, device, notify=None, running=None):
         """Make sure the model is on disk, then load it from that directory.
 
         Delivery happens HERE, before the model is handed to faster-whisper: the
@@ -946,8 +946,11 @@ def _run():
             # Name the model actually loaded, which is not `name` on the
             # fallback path above.
             notify("Speech model ready (%s)." % loaded)
+        if running is not None and running.model_sig == (loaded, device):
+            return running
         t = engine_class(loaded)(str(model_dir), device, cfg.get("language"),
                                  beam_size=cfg.get("beam_size"))
+        t.model_sig = (loaded, device)
         _attach_provider(t, "hotwords_provider", hotwords_provider)
         # Re-attached on EVERY build, so a transcriber swapped in by a model
         # reload inherits the same live view of the config as the one it
@@ -979,6 +982,7 @@ def _run():
     # the loaded model knows, are read per transcribe() call.
     current_model_sig = wanted_model(cfg)
     transcriber = build_transcriber(*current_model_sig, notify=notices.deliver)
+    current_model_sig = transcriber.model_sig
     # The hotkey value the live listener is currently built for. apply_settings
     # rebuilds the listener ONLY when this actually changes — rebuilding it on
     # every Save would hand a fresh IDLE gesture to a recording already in
@@ -1313,7 +1317,7 @@ def _run():
         new_sig = wanted_model(cfg)
         if new_sig == current_model_sig:
             return False
-        running = current_model_sig[0] if current_model_sig else None
+        running = controller.transcriber.model_sig[0]
         current_model_sig = new_sig
         # Claim the generation NOW, on the UI thread, so the ordering of
         # rapid Saves is the ordering the user made them in.
@@ -1333,8 +1337,9 @@ def _run():
                 # The tray exists by now, so download/copy progress for a
                 # newly chosen model is reported live rather than buffered.
                 new_trans = build_transcriber(
-                    name, device, notify=bridge.notify.emit)
-                new_trans.warm_up()
+                    name, device, notify=bridge.notify.emit, running=controller.transcriber)
+                if new_trans is not controller.transcriber:
+                    new_trans.warm_up()
             except Exception as e:
                 log.exception("model reload failed")
                 if reload_gate.is_current(generation):
@@ -1347,14 +1352,16 @@ def _run():
                 return
 
             def install():
+                nonlocal current_model_sig
                 controller.transcriber = new_trans
+                current_model_sig = new_trans.model_sig
 
             if reload_gate.commit(generation, install):
                 # Only the winning generation clears the indicator: a
                 # superseded reload finishing must not tell the user the
                 # NEWER one it was replaced by has landed.
                 pending.clear("model")
-                bridge.notify.emit("Model ready (%s)." % name)
+                bridge.notify.emit("Model ready (%s)." % new_trans.model_sig[0])
             else:
                 # A newer Save superseded this one while it was loading.
                 # Installing now would leave the app running a model the

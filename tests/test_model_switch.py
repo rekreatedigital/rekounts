@@ -49,6 +49,7 @@ def switch(monkeypatch):
         return FunctionType(code, vars(main), closure=tuple(cells[k] for k in code.co_freevars))
 
     build = callback("build_transcriber")
+    build.__defaults__ = (None, None)
     cells["build_transcriber"] = CellType(build)
     controller.transcriber = build(*main.wanted_model(cfg), notify=notices.append)
     return SimpleNamespace(cfg=cfg, apply=callback("apply_model"), build=build,
@@ -60,3 +61,30 @@ def test_unknown_name_offline_can_still_use_an_installed_model(switch):
     switch.installed.clear()
     switch.installed.add("base")
     assert switch.build("retired", "cpu", notify=switch.notices.append).name == "base"
+
+
+def test_failed_switch_does_not_report_success_or_block_retry(switch):
+    switch.cfg["model"] = "cohere-nano"
+    assert switch.apply()
+    switch.jobs.pop()()
+    assert switch.controller.transcriber.name == "small"
+    assert "Model ready (cohere-nano)." not in switch.notices
+    assert switch.loads == ["small"]
+    switch.installed.add("cohere-nano")
+    assert switch.apply()
+    switch.jobs.pop()()
+    assert switch.controller.transcriber.name == "cohere-nano"
+
+
+def test_fallback_nano_must_yield_when_language_changes(switch):
+    switch.installed.clear()
+    switch.installed.add("cohere-nano")
+    switch.cfg["model"] = "medium"
+    switch.apply()
+    switch.jobs.pop()()
+    assert switch.controller.transcriber.name == "cohere-nano"
+    switch.installed.add("medium")
+    switch.cfg["language"] = "tl"
+    assert switch.apply()
+    switch.jobs.pop()()
+    assert switch.controller.transcriber.name == "medium"
