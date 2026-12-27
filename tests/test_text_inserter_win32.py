@@ -28,6 +28,7 @@ import sys
 import pytest
 
 from rekounts.text_inserter import (
+    CF_UNICODETEXT,
     InsertResult,
     TextInserter,
     VK_RETURN,
@@ -37,6 +38,8 @@ from rekounts.text_inserter import (
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "win32", reason="exercises the Win32 ctypes input path")
+if sys.platform == "win32":
+    import win32clipboard
 
 
 @pytest.fixture
@@ -53,6 +56,65 @@ def backend():
     be.sent = []
     be._send = lambda events: be.sent.append(list(events))
     return be
+
+
+class _Clipboard:
+    """win32clipboard with a private memory: the developer's own is left alone."""
+
+    def __init__(self, held=None):
+        self.data = dict(held or {})
+
+    def OpenClipboard(self):
+        pass
+
+    CloseClipboard = OpenClipboard
+
+    def EmptyClipboard(self):
+        self.data = {}
+
+    def SetClipboardData(self, fmt, handle):
+        # The real one also takes text and bytes, but first tries to read a number
+        # in them and uses that as an address: "7" kills the whole process.
+        assert isinstance(handle, int), "only a memory handle is safe here"
+        self.data[fmt] = win32clipboard.GetGlobalMemory(handle)
+
+    def GetClipboardDataHandle(self, fmt):
+        return fmt
+
+    def GetGlobalMemory(self, handle):
+        return self.data[handle]
+
+    def EnumClipboardFormats(self, after):
+        later = sorted(f for f in self.data if f > after)
+        return later[0] if later else 0
+
+
+def _as_windows_keeps_it(text):
+    return (text + "\0").encode("utf-16-le")
+
+
+@pytest.mark.parametrize("text", ["7", "42", "09171234567", " 1_000 ", "hello 😀"])
+def test_a_number_is_pasted_and_given_back_like_any_other_text(backend, text):
+    # Copy a phone number, dictate something: the app was gone. A code or an
+    # amount: the app survived, what the user had copied did not.
+    kept = _as_windows_keeps_it(text)
+    backend._clip = clip = _Clipboard({CF_UNICODETEXT: kept, 1: text.encode() + b"\0"})
+    before = backend.backup_clipboard()
+    backend.set_clipboard_text(text)
+    assert clip.data[CF_UNICODETEXT] == kept
+    backend.restore_clipboard(before)
+    assert clip.data[CF_UNICODETEXT] == kept
+    assert clip.data[1] == text.encode() + b"\0"
+
+
+def test_copied_files_are_given_back(backend):
+    # A list of files (CF_HDROP) is a header plus names, not a text.
+    files = b"\x14\0\0\0" + b"\0" * 12 + b"\1\0\0\0" + _as_windows_keeps_it("C:\\a.txt\0")
+    backend._clip = clip = _Clipboard({15: files})
+    before = backend.backup_clipboard()
+    backend.set_clipboard_text("a dictation")
+    backend.restore_clipboard(before)
+    assert clip.data[15] == files
 
 
 # ---------------------------------------------------------------------------
