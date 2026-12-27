@@ -627,6 +627,11 @@ class Transcriber:
         self._load(model_name, device)
 
     def _load(self, model_name, device):
+        # faster-whisper's tokenizer fallback calls from_pretrained even with
+        # local_files_only=True. Stop before the CUDA probe can do that too.
+        if os.path.isdir(model_name) and not os.path.isfile(
+                os.path.join(model_name, "tokenizer.json")):
+            raise FileNotFoundError("Local Whisper model needs tokenizer.json")
         if device == "auto":
             device = "cuda" if _cuda_loads_safely(model_name) else "cpu"
 
