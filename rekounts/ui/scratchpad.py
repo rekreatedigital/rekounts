@@ -518,6 +518,7 @@ class Scratchpad(QtWidgets.QWidget):
     # ------------------------------------------------------------- persistence
     def _load(self):
         data = self.store.load()
+        self._unreadable = getattr(self.store, "read_failed", False)
         self._loading = True
         try:
             html = data.get("html") or ""
@@ -562,6 +563,8 @@ class Scratchpad(QtWidgets.QWidget):
     def flush(self):
         """Write the note now. Called on a pause in typing, and on hide/close."""
         self._save_timer.stop()
+        if self._unreadable:
+            return  # the blank editor is not the user's note
         try:
             g = self.geometry()
             # An empty document still serializes to a ~600-byte Qt HTML
@@ -658,6 +661,7 @@ class Scratchpad(QtWidgets.QWidget):
             self.hide()
             return
         if cmd == "clear":
+            self._unreadable = False  # explicit deletion from Settings
             # The timer first: a pending autosave from before the clear would
             # otherwise fire afterwards and write the old note back.
             self._save_timer.stop()
@@ -671,6 +675,12 @@ class Scratchpad(QtWidgets.QWidget):
         if cmd == "open":
             if not self._enabled:
                 return
+            if self._unreadable:
+                self._load()
+                if self._unreadable:
+                    QtWidgets.QMessageBox.warning(
+                        None, "Scratchpad", "Cannot read your note. Try opening it again later.")
+                    return
             from rekounts.ui.window_utils import show_and_activate
             show_and_activate(self)
             self.edit.setFocus()
