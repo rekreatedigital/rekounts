@@ -147,6 +147,27 @@ def test_right_as_a_filler_is_still_removed():
 
 
 @pytest.mark.parametrize("sentence", [
+    "The confirmation code is twenty twenty.",
+    "I wrote down eleven eleven.",
+    "I wrote down twenty one twenty one.",
+    "The odds are fifty fifty.",
+    "I take two A A batteries.",
+    "The ticker is A A P L.",
+    "It is spelled H A W A I I.",
+    "The confirmation code is M I S S I S S I P P I.",
+    "Use lower case s s h.",
+    "My PIN is A B A B.",
+])
+def test_spelled_numbers_and_letters_including_a_and_i(sentence):
+    assert app_cleaner().clean(sentence) == sentence
+
+
+def test_articles_and_pronouns_can_still_stutter():
+    assert app_cleaner().clean("A a good day.") == "A good day."
+    assert app_cleaner().clean("I I I want it.") == "I want it."
+
+
+@pytest.mark.parametrize("sentence", [
     r"Open .\scripts\run.ps1 in the editor.",
     "Check ./run.sh before you deploy.",
     "Check .gitconfig before you deploy.",

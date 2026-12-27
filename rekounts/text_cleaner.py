@@ -27,6 +27,9 @@ INTENTIONAL_DOUBLES = {
 _NUMBER_WORDS = {
     "zero", "oh", "one", "two", "three", "four", "five", "six", "seven",
     "eight", "nine", "ten", "double", "triple", "hundred", "thousand",
+    "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+    "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty",
+    "fifty", "sixty", "seventy", "eighty", "ninety",
 }
 
 
@@ -123,13 +126,16 @@ def _trailing_sep(token: str) -> str:
     return token[len(token.rstrip(_SEP)):]
 
 
+def _is_letter(word: str) -> bool:
+    return len(word) == 1 and (word.isupper() or (word.isascii() and word.isalpha()))
+
+
 def _is_data_token(token: str) -> bool:
-    """A digit, a number word, or a letter being spelled out ("T T S"). "I" and
-    "a" are words, and are the most common stutters there are."""
+    """A digit, number word or letter, except for the common words I and a."""
     word = token.strip(_SEP)
     return (any(c.isdigit() for c in word)
             or word.lower() in _NUMBER_WORDS
-            or (len(word) == 1 and word.isupper() and word not in ("I", "A")))
+            or (_is_letter(word) and word not in ("I", "i", "a")))
 
 
 def _repeat_length(out, tokens, i):
@@ -147,8 +153,14 @@ def _repeat_length(out, tokens, i):
             continue
         if not all(pn):
             continue                    # punctuation-only tokens
-        if all(_is_data_token(t) for t in prev):
+        if all(_is_data_token(t) for t in prev + nxt):
             continue                    # "one two three one two three"
+        # A different adjacent letter distinguishes "H A W A I I" from
+        # "I I want". Include the entire phrase for "M I S S I S S".
+        if all(_is_letter(w) for w in pn):
+            neighbors = [t.strip(_SEP) for t in out[-n - 1:-n] + tokens[i + n:i + n + 1]]
+            if len(set(pn)) > 1 or any(_is_letter(w) and _is_data_token(w) for w in neighbors):
+                continue
         # A sentence end in the first copy is a real boundary ("It. It"); one
         # inside the second copy (before its last token) means the "repeat"
         # spans two sentences - both stay.
