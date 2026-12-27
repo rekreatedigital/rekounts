@@ -971,6 +971,16 @@ class _Win32Backend:
             self._kernel32.GlobalFree(handle)
             raise
 
+    def _keep_out_of_history(self):
+        """Mark what is on the (open) clipboard as private. Windows then leaves
+        it out of the clipboard history (Win+V) and does not send it to the
+        user's other devices. Pasting works as always."""
+        try:
+            self._put(self._clip.RegisterClipboardFormat(
+                "ExcludeClipboardContentFromMonitorProcessing"), b"1")
+        except Exception:
+            log.warning("could not keep the dictation out of the clipboard history")
+
     def restore_clipboard(self, snapshot):
         if snapshot is None or self._clip is None:
             return
@@ -983,6 +993,8 @@ class _Win32Backend:
                     self._put(fmt, val)
                 except Exception:
                     pass  # best-effort per format
+            if snapshot:
+                self._keep_out_of_history()     # it is in there already
         finally:
             self._clip.CloseClipboard()
 
@@ -994,6 +1006,7 @@ class _Win32Backend:
         try:
             self._clip.EmptyClipboard()
             self._put(CF_UNICODETEXT, (text + "\0").encode("utf-16-le", "surrogatepass"))
+            self._keep_out_of_history()
         finally:
             self._clip.CloseClipboard()
 

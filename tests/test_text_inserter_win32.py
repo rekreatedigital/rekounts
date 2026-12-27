@@ -62,7 +62,7 @@ class _Clipboard:
     """win32clipboard with a private memory: the developer's own is left alone."""
 
     def __init__(self, held=None):
-        self.data = dict(held or {})
+        self.data, self.names = dict(held or {}), {}
 
     def OpenClipboard(self):
         pass
@@ -87,6 +87,9 @@ class _Clipboard:
     def EnumClipboardFormats(self, after):
         later = sorted(f for f in self.data if f > after)
         return later[0] if later else 0
+
+    def RegisterClipboardFormat(self, name):
+        return self.names.setdefault(name, 0xC000 + len(self.names))
 
 
 def _as_windows_keeps_it(text):
@@ -115,6 +118,46 @@ def test_copied_files_are_given_back(backend):
     backend.set_clipboard_text("a dictation")
     backend.restore_clipboard(before)
     assert clip.data[15] == files
+
+
+# Windows leaves anything marked with this out of the clipboard history (Win+V)
+# and does not send it to the user's other devices.
+_PRIVATE = "ExcludeClipboardContentFromMonitorProcessing"
+
+
+def test_a_dictation_stays_out_of_the_clipboard_history(backend):
+    backend._clip = clip = _Clipboard()
+    backend.set_clipboard_text("a private dictation")
+    assert clip.data[CF_UNICODETEXT] == _as_windows_keeps_it("a private dictation")
+    assert clip.names.get(_PRIVATE) in clip.data
+
+
+def test_giving_the_clipboard_back_does_not_copy_it_into_the_history_again(backend):
+    backend._clip = clip = _Clipboard({CF_UNICODETEXT: b"what the user copied"})
+    before = backend.backup_clipboard()
+    backend.set_clipboard_text("a private dictation")
+    backend.restore_clipboard(before)
+    assert clip.data[CF_UNICODETEXT] == b"what the user copied"
+    assert clip.names.get(_PRIVATE) in clip.data
+
+
+def test_an_empty_clipboard_is_given_back_empty(backend):
+    backend._clip = clip = _Clipboard()
+    before = backend.backup_clipboard()
+    backend.set_clipboard_text("a private dictation")
+    backend.restore_clipboard(before)
+    assert clip.data == {}
+
+
+def test_a_missing_privacy_mark_never_costs_the_paste(backend):
+    backend._clip = clip = _Clipboard()
+
+    def refuse(name):
+        raise OSError("no more formats")
+
+    clip.RegisterClipboardFormat = refuse
+    backend.set_clipboard_text("still arrives")
+    assert clip.data == {CF_UNICODETEXT: _as_windows_keeps_it("still arrives")}
 
 
 # ---------------------------------------------------------------------------
