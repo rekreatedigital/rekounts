@@ -906,7 +906,7 @@ def _run():
     # Filled in as the UI comes up; see PendingApplies.
     pending = PendingApplies()
 
-    def build_transcriber(name, device, notify=None, running=None):
+    def build_transcriber(name, device, notify=None, generation=None):
         """Make sure the model is on disk, then load it from that directory.
 
         Delivery happens HERE, before the model is handed to faster-whisper: the
@@ -942,12 +942,17 @@ def _run():
                         name, e, loaded)
             notify("Couldn't download %s — using installed %s instead." % (name, loaded))
             model_dir = models.ensure_model(loaded, on_progress=on_progress)
+        if generation is not None:
+            # A download may outlive several more switches. Check again
+            # before allocating a model, without holding the old one alive.
+            if not reload_gate.is_current(generation):
+                return None
+            if controller.transcriber.model_sig == (loaded, device):
+                return controller.transcriber
         if did_fetch():
             # Name the model actually loaded, which is not `name` on the
             # fallback path above.
             notify("Speech model ready (%s)." % loaded)
-        if running is not None and running.model_sig == (loaded, device):
-            return running
         t = engine_class(loaded)(str(model_dir), device, cfg.get("language"),
                                  beam_size=cfg.get("beam_size"))
         t.model_sig = (loaded, device)
@@ -1322,6 +1327,9 @@ def _run():
         generation = reload_gate.begin()
         running = controller.transcriber.model_sig[0]
         current_model_sig = new_sig
+        if controller.transcriber.model_sig == new_sig:
+            pending.clear("model")
+            return False
         # The one genuinely multi-second window in the app. Dictation keeps
         # working on the old model throughout — that is a deliberate design
         # win, not a bug — but until now the ONLY sign of it was a toast, so
@@ -1331,12 +1339,16 @@ def _run():
         bridge.notify.emit("Loading model…")
 
         def reload_model(sig=new_sig, generation=generation):
+            if not reload_gate.is_current(generation):
+                return
             name, device = sig
             try:
                 # The tray exists by now, so download/copy progress for a
                 # newly chosen model is reported live rather than buffered.
                 new_trans = build_transcriber(
-                    name, device, notify=bridge.notify.emit, running=controller.transcriber)
+                    name, device, notify=bridge.notify.emit, generation=generation)
+                if new_trans is None:
+                    return
                 if new_trans is not controller.transcriber:
                     new_trans.warm_up()
             except Exception as e:

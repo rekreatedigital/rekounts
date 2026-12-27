@@ -108,3 +108,38 @@ def test_superseded_reload_cannot_clear_a_new_pending_change(switch, monkeypatch
     assert "medium" in switch.pending.message()
     switch.jobs.pop(0)()
     assert switch.controller.transcriber.name == "medium"
+
+
+def test_rapid_return_to_running_model_needs_no_load(switch):
+    switch.installed.add("cohere-nano")
+    switch.cfg["model"] = "cohere-nano"
+    switch.apply()
+    switch.cfg["model"] = "small"
+    switch.apply()
+    assert not switch.pending.message()
+    for job in reversed(switch.jobs):
+        job()
+    assert switch.loads == ["small"]
+
+
+def test_superseded_download_does_not_load_or_retain_the_old_engine(switch, monkeypatch):
+    import weakref
+    old = weakref.ref(switch.controller.transcriber)
+    switch.installed.update(["base", "medium"])
+    ensure = models.ensure_model
+    retained = []
+
+    def during_download(name, **kwargs):
+        if name == "medium":
+            switch.cfg["model"] = "base"
+            switch.apply()
+            switch.jobs.pop()()
+            retained.append(old() is not None)
+        return ensure(name, **kwargs)
+
+    monkeypatch.setattr(models, "ensure_model", during_download)
+    switch.cfg["model"] = "medium"
+    switch.apply()
+    switch.jobs.pop()()
+    assert retained == [False]
+    assert switch.loads == ["small", "base"]
