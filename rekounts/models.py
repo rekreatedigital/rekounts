@@ -249,7 +249,7 @@ def is_installed(name: str, root: Path | None = None) -> bool:
         recorded = json.loads(lock.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    if recorded.get("files") != _manifest_signature(spec):
+    if not isinstance(recorded, dict) or recorded.get("files") != _manifest_signature(spec):
         return False
     return _sizes_match(model_dir, spec)
 

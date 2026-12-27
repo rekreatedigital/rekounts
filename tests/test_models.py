@@ -278,6 +278,13 @@ def test_a_truncated_file_fails_the_size_check(tmp_path, fake_manifest, served):
     assert not models.is_installed("testmodel", tmp_path)
 
 
+def test_non_object_marker_counts_as_damaged(tmp_path, fake_manifest, served):
+    dest = tmp_path / "testmodel"
+    models.download_model("testmodel", fake_manifest, dest)
+    (dest / models._LOCK_FILE).write_text("null")
+    assert not models.is_installed("testmodel", tmp_path)
+
+
 # -------------------------------------------------------------- HF-cache migration
 def _build_fake_hf_cache(root, upstream, blobs, revision="abc123"):
     """Reproduce huggingface_hub's on-disk layout (snapshots/<rev>/<file>)."""
