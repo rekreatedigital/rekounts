@@ -11,12 +11,15 @@ by one re-entrant lock; every public method takes the lock, so concurrent
 add()/page()/stats() calls are serialized and safe.
 """
 
+import logging
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from rekounts.paths import history_path as _history_path
+
+log = logging.getLogger("rekounts.history")
 
 
 def default_history_path() -> Path:
@@ -37,6 +40,13 @@ def _to_local_date(iso_ts: str):
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone().date()
+
+
+def _set_aside(path: Path) -> Path:
+    """Move a damaged database out of the way. Nothing is thrown away."""
+    kept = path.with_name(f"history-damaged-{datetime.now():%Y%m%d-%H%M%S}.db")
+    path.replace(kept)
+    return kept
 
 
 class History:
@@ -61,22 +71,39 @@ class History:
 
     @classmethod
     def for_app(cls, enabled, notify):
-        history = None
-        try:
+        """The app's own History. Whatever state the file is in, the app starts."""
+        def opened():
             history = cls(enabled=enabled)
-            # SQLite can still accept inserts when the Hub's first page is
-            # unreadable. Check that recovery path without scanning the archive.
-            history.page()
-            return history
-        except (OSError, sqlite3.Error):
-            if history is not None:
+            try:
+                # SQLite can still accept inserts when the Hub's first page is
+                # unreadable. Check that without scanning the archive.
+                history.page()
+            except sqlite3.Error:
                 history.close()
+                raise
+            return history
+
+        try:
+            try:
+                return opened()
+            except sqlite3.OperationalError:      # in use, no access, disk full
+                raise
+            except sqlite3.DatabaseError:         # damaged: it will not get better
+                kept = _set_aside(default_history_path())
+                history = opened()
+                notify(f"History was damaged. A new one starts now; the old file is kept as {kept.name}.")
+                return history
+        except (OSError, sqlite3.Error) as error:
+            log.warning("history.db cannot be opened: %s", error)
             notify("Cannot open history.db. History and dictionary changes will "
                    "be lost on quit. Copy any needed text before closing Rekounts.")
             return cls(":memory:", enabled=enabled)
 
     def _init_db(self):
         with self._lock:
+            # Deleted means gone. Without this SQLite only marks the place as
+            # free, and the words stay readable in the file.
+            self._conn.execute("PRAGMA secure_delete = ON")
             self._conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS entries (
@@ -99,6 +126,13 @@ class History:
                 """
             )
             self._conn.commit()
+            if not self._conn.execute("PRAGMA user_version").fetchone()[0]:
+                # Once, for what earlier versions deleted.
+                try:
+                    self._conn.execute("VACUUM")
+                    self._conn.execute("PRAGMA user_version = 1")
+                except sqlite3.OperationalError as error:     # in use, disk full
+                    log.warning("deleted words are wiped at the next start: %s", error)
 
     # ------------------------------------------------------------------ writes
     def add(self, raw: str, cleaned: str, duration_s: float,

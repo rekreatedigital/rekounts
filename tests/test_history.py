@@ -54,9 +54,28 @@ def test_locked_commit_does_not_leave_a_phantom_history_entry(store):
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-def test_damaged_history_allows_startup_without_replacing_the_file(tmp_path, enabled, monkeypatch):
+def test_a_damaged_history_is_kept_aside_and_a_new_one_starts(tmp_path, enabled, monkeypatch):
     path = tmp_path / "history.db"
     path.write_bytes(b"SQLite format 3\0truncated")
+    monkeypatch.setattr("rekounts.history.default_history_path", lambda: path)
+    notices = []
+    history = History.for_app(enabled, notices.append)
+    history.add("draft", "Draft", 1, inserted=False)
+    history.close()
+
+    [kept] = tmp_path.glob("history-damaged-*.db")
+    assert kept.read_bytes() == b"SQLite format 3\0truncated"
+    assert kept.name in notices[0]
+    # One notice, and from then on it is an ordinary History again.
+    history = History.for_app(enabled, notices.append)
+    assert (history.count(), history.temporary, len(notices)) == (int(enabled), False, 1)
+    history.close()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_a_history_that_cannot_be_opened_still_lets_the_app_start(tmp_path, enabled, monkeypatch):
+    path = tmp_path / "history.db"
+    path.mkdir()                                  # as unreachable as a locked file
     monkeypatch.setattr("rekounts.history.default_history_path", lambda: path)
     notices = []
     history = History.for_app(enabled, notices.append)
@@ -67,8 +86,40 @@ def test_damaged_history_allows_startup_without_replacing_the_file(tmp_path, ena
         assert history.dictionary_words() == []
     finally:
         history.close()
-    assert path.read_bytes() == b"SQLite format 3\0truncated"
-    path.unlink()  # no handle left open on the failed connection
+    assert path.is_dir()                          # not set aside: it is not damaged
+
+
+def test_deleted_words_are_gone_from_the_file(store):
+    store.add("alphaword " * 300, "alphaword " * 300, 1)      # spans several pages
+    store.add("betaword", "betaword", 1)
+    store.add_dictionary_word("gammaword")
+    store.delete(1)
+    assert b"alphaword" not in store.path.read_bytes()
+    store.clear_all()
+    store.delete_dictionary_word(1)
+    left = store.path.read_bytes()
+    assert b"betaword" not in left and b"gammaword" not in left
+
+
+def test_words_deleted_before_the_update_are_wiped_once(tmp_path):
+    path = tmp_path / "history.db"
+    History(path).close()
+    older = sqlite3.connect(path)                 # what earlier versions did
+    older.execute("PRAGMA user_version = 0")
+    older.execute("INSERT INTO entries(timestamp, cleaned_text) VALUES ('2026-01-01', 'oldword')")
+    older.execute("INSERT INTO entries(timestamp, cleaned_text) VALUES ('2026-01-02', 'kept')")
+    older.commit()
+    older.execute("PRAGMA secure_delete = OFF")
+    older.execute("DELETE FROM entries WHERE cleaned_text = 'oldword'")
+    older.commit()
+    older.close()
+    assert b"oldword" in path.read_bytes()
+
+    store = History(path)
+    assert b"oldword" not in path.read_bytes()
+    assert [r["cleaned_text"] for r in store.page()] == ["kept"]
+    assert store._conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    store.close()
 
 
 def test_damaged_recent_page_cannot_hide_a_new_undelivered_entry(tmp_path, monkeypatch):
