@@ -341,16 +341,16 @@ def strip_phantom_tail(segments):
 # new-sentence signal.
 _ALWAYS_CAPITALIZED = {"i", "i'm", "i'll", "i've", "i'd"}
 
-# No sentence ends on one of these, so a capital after one is a name, not a new
-# sentence: ["send this to", "Maria in Manila"]. Preparing a dictation in pieces
-# makes more of these seams, and each one could become a false full stop.
+# A sentence hardly ever ends on one of these, so a capital after one is a name,
+# not a new sentence: ["send this to", "Maria in Manila"]. Preparing a dictation
+# in pieces makes more of these seams, and each one could become a false full
+# stop. Words that often do end one ("try this", "as soon as I can") are absent.
 _CANNOT_END_A_SENTENCE = frozenset("""
-    a an the my your our their his her its this these those every each
+    a an the my your our their its every
     to of for with from by at on in into onto about between through during
     without within against toward towards via per
-    and or but nor because if although though while whereas unless until than as
-    is are was were am be been being has have had do does did will would can could
-    should shall may might must
+    and or but nor because if although while whereas unless until than as
+    is are was were am be been being
     mr mrs ms dr called named very
 """.split())
 

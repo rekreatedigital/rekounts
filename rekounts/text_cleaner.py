@@ -55,7 +55,9 @@ _FILLER_RX = re.compile(
     r"(?P<lead>[,;:]\s*)?"
     r"(?<!\S)"
     r"(?!(?<=\d\s)ah\b)"  # battery capacity, e.g. "5 Ah"
-    r"(?:" + _phrase_alternation(FILLERS) + r")"
+    # "um, uh" is one hesitation: taken out one by one, they strand a comma.
+    r"(?P<filler>(?:" + _phrase_alternation(FILLERS) + r")"
+    r"(?:[,;:.…]*\s+(?:" + _phrase_alternation(FILLERS) + r")(?![\w'-]))*)"
     r"(?P<trail>\s*[.,!?;:…]+)?"
     r"(?!\S)",
     re.IGNORECASE,
@@ -67,7 +69,7 @@ _FILLER_RX = re.compile(
 # and stays whole.
 _DISCOURSE_RX = re.compile(
     r"(?:(?P<lead>[,;:]\s+)|(?P<bos>^\s*|(?<=[.!?])\s+))"
-    r"(?:" + _phrase_alternation(DISCOURSE_FILLERS) + r")"
+    r"(?P<filler>" + _phrase_alternation(DISCOURSE_FILLERS) + r")"
     r"(?P<trail>\s*[,.]+|\s*$)(?!\S)",
     re.IGNORECASE,
 )
@@ -101,14 +103,28 @@ def _is_literal(m) -> bool:
     return not _DIRECTION_WORDS.isdisjoint(before + after)
 
 
+# These set off a clause, so one comma still belongs where they stood ("it broke,
+# I mean, it failed"). The others only interrupt a phrase, commas and all.
+_CLAUSE_FILLERS = {"you know", "i mean", "right"}
+
+
+def _keeps_comma(m) -> bool:
+    if " ".join(m.group("filler").lower().split()) in _CLAUSE_FILLERS:
+        return True
+    # "Yes, um, I agree": a sentence's opening word keeps its own comma.
+    opening = re.search(r"(?:^|[.!?…]\s+)\S+$", m.string[max(0, m.start() - 40):m.start()])
+    return opening is not None
+
+
 def _drop_filler(m):
     """Decide what a removed filler leaves behind.
 
-    ", um," keeps the lead comma; ", um." keeps the sentence's own period
-    (the comma yields to it); a filler opening a sentence ("Um, hello")
-    vanishes with its whole trail so the real first word takes sentence
-    position; one dangling at the very end ("...that's it, um") takes its
-    lead comma with it. A mid-sentence filler that carries the sentence's
+    ", um," takes both its commas along, except after an opening word ("Yes,
+    um, I agree") and for the fillers that set off a clause; ", um." keeps the
+    sentence's own period (the comma yields to it); a filler opening a sentence
+    ("Um, hello") vanishes with its whole trail so the real first word takes
+    sentence position; one dangling at the very end ("...that's it, um") takes
+    its lead comma with it. A mid-sentence filler that carries the sentence's
     period ("did it um. Next") hands the period back instead of swallowing
     the boundary with it.
     """
@@ -120,6 +136,8 @@ def _drop_filler(m):
             return hard[-1]
         if not m.string[m.end():].strip():
             return ""
+        if lead[0] == "," and trail.strip() == "," and not _keeps_comma(m):
+            return " "
         return lead
     before = m.string[:m.start()].rstrip()
     if hard and before and before[-1] not in ".!?…":

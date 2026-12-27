@@ -100,6 +100,32 @@ def test_accented_words_get_the_same_repairs():
     assert app_cleaner().clean("Oui ,\u00e9videmment") == "Oui, \u00e9videmment"
 
 
+# ------------------------------------------- the commas around a removed filler
+# The speech model wraps a hesitation in commas that belong to the hesitation.
+# Comparing its verbatim and its clean transcript of the same 40 hesitations, a
+# comma belonged there in 12 of them; the cleanup used to leave one in all 40.
+
+def test_the_commas_leave_with_the_filler():
+    c = app_cleaner()
+    assert c.clean("I was, uh, starting to think so.") == "I was starting to think so."
+    assert c.clean("It has, uh, about six rooms.") == "It has about six rooms."
+    assert c.clean("The answer is, like, seven.") == "The answer is seven."
+
+
+def test_an_opening_word_keeps_its_comma():
+    c = app_cleaner()
+    assert c.clean("Yes, um, I agree.") == "Yes, I agree."
+    assert c.clean("We left. Okay, uh, let us go.") == "We left. Okay, let us go."
+
+
+def test_several_fillers_in_a_row_leave_nothing_behind():
+    c = app_cleaner()
+    assert c.clean("We played that game and, uh, hmm.") == "We played that game and."
+    assert c.clean("So, um, uh, let us go.") == "So, let us go."
+    assert c.clean("I think, um, uh, we should go.") == "I think we should go."
+    assert c.clean("Um, uh. Hello there.") == "Hello there."
+
+
 # ------------------------------------------------------------ repeated numbers
 @pytest.mark.parametrize("sentence", [
     "My number is zero nine one seven five five five zero one two three.",
@@ -158,8 +184,8 @@ def test_battery_capacity_and_version_labels(sentence):
 
 def test_social_word_outside_a_list_does_not_protect_a_hedge():
     c = app_cleaner()
-    assert c.clean("It was, like, my first comment.") == "It was, my first comment."
-    assert c.clean("I had to share it, like, yesterday.") == "I had to share it, yesterday."
+    assert c.clean("It was, like, my first comment.") == "It was my first comment."
+    assert c.clean("I had to share it, like, yesterday.") == "I had to share it yesterday."
 
 
 @pytest.mark.parametrize(("sentence", "expected"), [

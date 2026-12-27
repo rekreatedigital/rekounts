@@ -16,7 +16,7 @@ def _c():
 
 def test_comma_wrapped_hedges_are_dropped():
     assert _c().clean("it works, you know, most days") == "it works, most days"
-    assert _c().clean("the answer is, like, seven") == "the answer is, seven"
+    assert _c().clean("the answer is, like, seven") == "the answer is seven"
     assert _c().clean("it broke, I mean, it failed") == "it broke, it failed"
     assert _c().clean("we won, right, and moved on") == "we won, and moved on"
 
@@ -65,7 +65,7 @@ def test_stacks_with_core_fillers_and_collapse():
                     fix_punctuation_spacing=True, collapse_repeats=True,
                     strip_discourse_fillers=True)
     assert (c.clean("So, um, we could, like, try it, you know.")
-            == "So, we could, try it.")
+            == "So, we could try it.")
 
 
 def test_a_hedge_that_is_the_whole_utterance_survives():
