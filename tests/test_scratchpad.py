@@ -356,6 +356,16 @@ def test_the_note_survives_a_restart(app, store):
         second.deleteLater()
 
 
+def test_quit_without_an_edit_preserves_partial_note_for_recovery(app, store):
+    store.path.write_text('{"html":"some words')
+    pad = Scratchpad(store=store)
+    try:
+        pad.flush()
+        assert "some words" in store.path.read_text()
+    finally:
+        pad.deleteLater()
+
+
 def test_formatting_survives_a_restart(app, store):
     first = Scratchpad(store=store)
     first.format_buttons["bold"].setChecked(True)
