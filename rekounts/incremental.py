@@ -4,6 +4,11 @@ There is one worker per recording and no inference queue. Audio stays in the
 recorder until stop, so a failed speculative decode can fall back to the full
 clip. A slow worker finishes at most its current piece, then the final pass
 decodes the remaining audio together. Silence boundaries never discard samples.
+
+Where a piece may end depends on the engine. Whisper is cut only inside a pause.
+An engine with ``overlap_samples`` hears the last seconds of the previous piece
+again and joins the two texts itself, so it can be cut anywhere: someone who
+talks for minutes without a pause still waits only for the last few seconds.
 """
 from collections import deque
 import logging
@@ -81,6 +86,9 @@ class BackgroundTranscription:
         self._results_lock = threading.Lock()
         self._pause_finder = pause_finder
         self._poll_seconds = poll_seconds
+        self._overlap = getattr(transcriber, "overlap_samples", 0)
+        self._needed = (transcriber.piece_samples if self._overlap
+                        else MIN_CHUNK_SAMPLES + PAUSE_LOOKAHEAD)
         self._thread = threading.Thread(target=self._run, daemon=True,
                                         name="dictation-prepare")
 
@@ -100,9 +108,38 @@ class BackgroundTranscription:
             self.segments.clear()
             self.completed_samples = 0
 
+    def _find_split(self, frames, pending_samples):
+        """How much of the pending audio to decode now, or None to wait."""
+        if self._overlap:
+            return pending_samples
+        window = _tail(frames, LOOKBACK_SAMPLES)
+        window_start = pending_samples - len(window)
+        if self._pause_finder is None:
+            split = find_pause(window, minimum_samples=max(
+                0, MIN_CHUNK_SAMPLES - window_start))
+        else:
+            split = self._pause_finder(window)
+        return None if split is None else split + window_start
+
+    def _decode(self, audio, options, lead=0, cancel=None):
+        """Everything written so far, with this stretch of audio added to it.
+
+        The first `lead` samples were heard before. The engine gets the segment
+        they belong to, and hands it back shortened to where the new one starts.
+        """
+        audio = normalize_gain(audio)
+        if not self._overlap:
+            return self.segments + self.transcriber.decode_segments(
+                audio, options, cancel=cancel)
+        last = self.segments[-1:]
+        return self.segments[:-1] + self.transcriber.decode_segments(
+            audio, options, cancel=cancel, previous=last[0] if last else None,
+            lead=lead)
+
     def _run(self):
         frames = deque()
         offset = pending_samples = checked_samples = 0
+        lead = np.zeros(0, dtype="float32")
         try:
             while not self._stop.wait(self._poll_seconds):
                 new, offset = self.recorder.read_frames(offset)
@@ -110,30 +147,24 @@ class BackgroundTranscription:
                     flat = frame.reshape(-1)
                     frames.append(flat)
                     pending_samples += len(flat)
-                if (pending_samples < MIN_CHUNK_SAMPLES + PAUSE_LOOKAHEAD
+                if (pending_samples < self._needed
                         or pending_samples - checked_samples < SAMPLE_RATE):
                     continue
                 checked_samples = pending_samples
-                window = _tail(frames, LOOKBACK_SAMPLES)
-                window_start = pending_samples - len(window)
-                if self._pause_finder is None:
-                    split = find_pause(window, minimum_samples=max(
-                        0, MIN_CHUNK_SAMPLES - window_start))
-                else:
-                    split = self._pause_finder(window)
+                split = self._find_split(frames, pending_samples)
                 if split is None or self._stop.is_set():
                     continue
-                split += window_start
                 if not 0 < split <= pending_samples:
                     raise ValueError("Invalid audio boundary")
-                audio = normalize_gain(_take(frames, split))
-                segments = self.transcriber.decode_segments(
-                    audio, self.options, cancel=self._cancel)
+                audio = np.concatenate((lead, _take(frames, split)))
+                segments = self._decode(audio, self.options, len(lead), self._cancel)
                 with self._results_lock:
                     if self._cancel.is_set():
                         return
-                    self.segments.extend(segments)
+                    self.segments = segments
                     self.completed_samples += split
+                if self._overlap:
+                    lead = audio[-self._overlap:]
                 pending_samples -= split
                 checked_samples = 0
         except Exception as error:
@@ -154,10 +185,10 @@ class BackgroundTranscription:
             # Settings changed mid-recording: one consistent, current decode.
             self.segments.clear()
             self.completed_samples = 0
-        tail = audio[self.completed_samples:]
-        if len(tail):
-            self.segments.extend(self.transcriber.decode_segments(
-                normalize_gain(tail), options))
+        if len(audio) > self.completed_samples:
+            lead = min(self._overlap, self.completed_samples)
+            self.segments = self._decode(
+                audio[self.completed_samples - lead:], options, lead)
         try:
             return self.transcriber.finalize_segments(self.segments, options)
         finally:

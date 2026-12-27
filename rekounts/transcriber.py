@@ -564,6 +564,8 @@ class DecodeOptions:
     language: str | None
     beam_size: int
     hotwords: str | None
+    # Leave out hesitations while transcribing. Only the Nano engine can.
+    clean: bool = False
 
 
 class TranscriptionCancelled(Exception):
@@ -582,6 +584,10 @@ class Transcriber:
     # Mirrors the "Ignore phantom phrases" setting (config default True). OFF
     # must mean genuinely off, including the per-segment tail strip.
     filter_hallucinations = True
+    # The longest stretch the model takes in one piece, in samples. None: any
+    # length (Whisper slides its own window). Background preparation uses it to
+    # decide when a recording without pauses has to be split anyway.
+    max_window_samples = None
 
     def __init__(self, model_name="small", device="auto", language="en", beam_size=5,
                  hotwords_provider=None, language_provider=None,
@@ -616,7 +622,9 @@ class Transcriber:
         # loop). Serialize every model.transcribe() call through this lock so the
         # warm-up finishes before the first dictation runs on the warm model.
         self._lock = threading.Lock()
+        self._load(model_name, device)
 
+    def _load(self, model_name, device):
         if device == "auto":
             device = "cuda" if _cuda_loads_safely(model_name) else "cpu"
 
