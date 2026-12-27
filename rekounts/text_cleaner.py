@@ -219,7 +219,11 @@ _IS_NAME_NOT_WORD = re.compile(r"\w[._@\\]\w|://|:\d|\w\(")
 # is absent on purpose: it ends far more sentences than it abbreviates "number".
 _NOT_A_SENTENCE_END = re.compile(
     r"(?:\.\.|\u2026|\b(?:[A-Za-z]{1,2}\.){2,}"
+    r"|\b[A-Z]{1,2}\.\s[A-Z]{1,2}\.|\d\s+in\."
     r"|\b(?:etc|vs|approx|dept|incl|inc|ltd|jr|sr|mr|mrs|ms|dr|st"
+    r"|p|fig|ch|sq|ft|cm|mi|sra|srta"
+    r"|mon|tues?|wed|thu|thurs?|fri|sat|sun"
+    r"|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec"
     r"|prof|engr|atty|gov|vol|ext|tel)\.)$", re.IGNORECASE)
 
 

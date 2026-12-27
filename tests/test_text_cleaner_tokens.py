@@ -147,6 +147,29 @@ def test_right_as_a_filler_is_still_removed():
 
 
 @pytest.mark.parametrize("sentence", [
+    "The initials are J. J. and the last name is Smith.",
+    "It is 2 sq. ft. per person.",
+    "We need a 3 in. pipe.",
+    "Leave 2 cm. between the lines.",
+    "We drove 25 mi. before stopping.",
+    "Please see Fig. three below.",
+    "Read p. five aloud.",
+    "Read ch. two before tomorrow.",
+    "The meeting is on Mon. at noon.",
+    "I am off on Fri. and Sat.",
+    "It was in Jan. last year.",
+    "La Sra. de la Cruz viene hoy.",
+    "Vivo en EE. UU. desde enero.",
+])
+def test_initials_units_and_calendar_abbreviations(sentence):
+    assert app_cleaner().clean(sentence) == sentence
+
+
+def test_in_without_a_measurement_can_end_a_sentence():
+    assert app_cleaner().clean("Come in. Um, take a seat.") == "Come in. Take a seat."
+
+
+@pytest.mark.parametrize("sentence", [
     "The confirmation code is twenty twenty.",
     "I wrote down eleven eleven.",
     "I wrote down twenty one twenty one.",
