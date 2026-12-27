@@ -147,6 +147,27 @@ def test_right_as_a_filler_is_still_removed():
 
 
 @pytest.mark.parametrize("sentence", [
+    'He said "um" twice.',
+    "She wrote “uh” on the board.",
+    "The word ‘hmm’ is in the transcript.",
+    'He said, "Um, what?"',
+    "Email um@example.com before noon.",
+    "Forward the invoice to team@um.edu please.",
+    "Tag @um in your post.",
+    "Visit https://example.org/um/help for the details.",
+    "The link is https://example.com/?q=um.",
+    "Save it as /tmp/um/log.",
+    "Open hmm.py in the editor.",
+    "right.js is the file.",
+    "like.com is taken.",
+    "um.edu is down.",
+    "Open https://example.com/like,right now.",
+])
+def test_filler_is_a_whole_unquoted_token(sentence):
+    assert app_cleaner().clean(sentence) == sentence
+
+
+@pytest.mark.parametrize("sentence", [
     "The correct answer is: right.",
     "Select the reaction: like.",
     "Like, share, and subscribe.",

@@ -43,14 +43,14 @@ _ELLIPSIS = re.compile(r"\.{2,}|…")
 # A filler plus the punctuation stranded around it: lead is the separator it
 # hides behind ("I think, um, ..."), trail is what it drags along ("Um, ..." /
 # "Uh..."). Removing only the word - the old behavior - orphans both
-# (", hello there." / "I think, , we"). The \w guards keep word-internal hits
-# ("drum") and hyphen/apostrophe compounds ("uh-huh") intact.
+# (", hello there." / "I think, , we"). Require a complete whitespace-delimited
+# token so quoted words, "uh-huh", "@um", "um.txt" and paths stay intact.
 _FILLER_RX = re.compile(
     r"(?P<lead>[,;:]\s*)?"
-    r"(?<![\w'-])"
+    r"(?<!\S)"
     r"(?:" + _phrase_alternation(FILLERS) + r")"
     r"(?P<trail>\s*[.,!?;:…]+)?"
-    r"(?![\w'-])",
+    r"(?!\S)",
     re.IGNORECASE,
 )
 
@@ -59,9 +59,9 @@ _FILLER_RX = re.compile(
 # right are deliberately not enough - "it works, right?" is a real question
 # and stays whole.
 _DISCOURSE_RX = re.compile(
-    r"(?:(?P<lead>[,;:]\s*)|(?P<bos>^\s*|(?<=[.!?])\s+))"
-    r"(?<![\w'-])(?:" + _phrase_alternation(DISCOURSE_FILLERS) + r")(?![\w'-])"
-    r"(?P<trail>\s*[,.]+|\s*$)",
+    r"(?:(?P<lead>[,;:]\s+)|(?P<bos>^\s*|(?<=[.!?])\s+))"
+    r"(?:" + _phrase_alternation(DISCOURSE_FILLERS) + r")"
+    r"(?P<trail>\s*[,.]+|\s*$)(?!\S)",
     re.IGNORECASE,
 )
 
