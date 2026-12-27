@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 from pathlib import Path
 
 from rekounts.paths import config_path as _config_path
@@ -191,7 +192,8 @@ class Config:
             # Never silently destroy a config we merely failed to parse: a
             # hand-edit with a stray comma is recoverable, an overwrite is not.
             self._backup_corrupt()
-            raw, merged = {}, dict(DEFAULTS)
+            self.warning = "Settings were damaged. Defaults restored with History off."
+            raw, merged = {}, dict(DEFAULTS, history_enabled=False)
         _migrate_hotkey(raw, merged)
         # backfill any missing keys (and migrations) and persist if changed
         if merged != raw:
@@ -199,14 +201,15 @@ class Config:
             try:
                 self.save()
             except OSError:
-                self.warning = "Could not save settings. Check disk space and folder permissions."
+                prefix = self.warning + " " if self.warning else ""
+                self.warning = prefix + "Could not save settings. Check disk space and permissions."
         return merged
 
     def _backup_corrupt(self):
         """Preserve an unparseable config file as config.json.bak (best-effort)."""
         try:
             if self.path.exists():
-                self.path.replace(self.path.with_name(self.path.name + ".bak"))
+                shutil.copyfile(self.path, self.path.with_name(self.path.name + ".bak"))
         except OSError:
             pass
 

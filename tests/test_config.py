@@ -137,6 +137,27 @@ def test_corrupt_config_is_backed_up_not_destroyed(tmp_path):
     assert "not valid json" in bak.read_text(encoding="utf-8")
 
 
+def test_truncated_config_does_not_silently_reenable_history(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text('{"history_enabled": false, "model": "sma')
+    cfg = Config(path)
+    assert not cfg.get("history_enabled")
+    assert "History" in cfg.warning
+    assert not Config(path).get("history_enabled")
+
+
+def test_failed_recovery_does_not_make_next_launch_look_like_first_run(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    path.write_text('{"history_enabled": false,')
+    with monkeypatch.context() as mp:
+        def full(self):
+            raise OSError("disk full")
+        mp.setattr(Config, "save", full)
+        Config(path)
+    assert path.exists()
+    assert not Config(path).get("history_enabled")
+
+
 # --- insertion mode: a hidden knob, not a Settings row ---
 # Settings no longer offers "Insert text by" — typing a dictation out as
 # synthesized keystrokes destroys it in modern WinUI/XAML apps at any length
