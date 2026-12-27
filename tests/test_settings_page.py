@@ -351,10 +351,10 @@ def test_settings_offers_no_insertion_mode_control(page):
 def test_model_dropdown_offers_exactly_the_published_models(page):
     # The dropdown must only offer models the release-host manifest can serve;
     # distil-large-v3 / large-v3-turbo rejoin it once their files are published.
+    from rekounts import models
     values = {page.model.itemData(i) for i in range(page.model.count())}
-    assert {"base", "small", "medium"} <= values
-    assert "distil-large-v3" not in values
-    assert "large-v3-turbo" not in values
+    assert values == {"cohere-nano", "base", "small", "medium"}
+    assert values <= set(models.MANIFEST)
 
 
 def test_processing_device_persists(page, cfg):

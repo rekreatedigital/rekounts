@@ -443,6 +443,63 @@ def test_fallback_never_retries_the_model_that_just_failed():
     assert picked == "medium"
 
 
+def test_fallback_skips_a_model_that_does_not_know_the_language():
+    # Tagalog needs Whisper. With only the English model on disk, running it
+    # anyway would paste nonsense; the honest outcome is "nothing installed".
+    from rekounts.__main__ import pick_installed_fallback
+
+    def pick(language):
+        return pick_installed_fallback("small", "small", language=language,
+                                       is_installed=lambda n: n == "cohere-nano")
+
+    assert pick("en") == "cohere-nano"
+    assert pick("tl") is None
+    assert pick("auto") is None
+
+
+# --------------------------------------------------------------------------
+# Two speech engines
+# --------------------------------------------------------------------------
+def test_the_model_to_load_depends_on_the_language_too():
+    cfg = {"model": "cohere-nano", "language": "en", "device": "cpu"}
+    assert app_main.wanted_model(cfg) == ("cohere-nano", "cpu")
+    # Changing the language alone has to bring Whisper in...
+    cfg["language"] = "tl"
+    assert app_main.wanted_model(cfg) == (models.ANY_LANGUAGE_MODEL, "cpu")
+    # ...but between two languages Whisper knows, nothing needs reloading.
+    cfg["language"] = "auto"
+    assert app_main.wanted_model(cfg) == (models.ANY_LANGUAGE_MODEL, "cpu")
+
+
+def test_each_model_is_run_by_its_own_engine():
+    from rekounts.nano_transcriber import NanoTranscriber
+    from rekounts.transcriber import Transcriber
+
+    assert app_main.engine_class("cohere-nano") is NanoTranscriber
+    assert app_main.engine_class("small") is Transcriber
+    assert app_main.engine_class("D:/my/own/model") is Transcriber
+
+
+def test_both_engines_can_load_after_qt():
+    """Picking the other engine in Settings loads it while Qt is running. On
+    Windows onnxruntime cannot load any more once Qt's runtime is in, so both
+    engines' libraries go first."""
+    import inspect
+    import subprocess
+
+    done = subprocess.run(
+        [sys.executable, "-c",
+         "from rekounts.__main__ import load_native_libraries\n"
+         "load_native_libraries()\n"
+         "from PySide6 import QtWidgets\n"
+         "import ctranslate2, onnxruntime, faster_whisper.vad\n"],
+        capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr[-2000:]
+
+    startup = inspect.getsource(app_main._run)
+    assert startup.index("load_native_libraries()") < startup.index("PySide6")
+
+
 # --------------------------------------------------------------------------
 # Inserter construction reads the documented config keys
 # --------------------------------------------------------------------------

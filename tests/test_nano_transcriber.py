@@ -57,6 +57,10 @@ def test_a_slow_speaker_leaves_only_a_word_or_two_in_the_overlap():
 @pytest.mark.parametrize(("left", "right"), [
     ("I think we should wait for the report", "Nobody said I think so today at all"),
     ("and then we went home", "the invoice is ready"),
+    # Four words in a row, but in the middle of both: a phrase said twice, not
+    # the same moment heard twice. Joining there would swallow twelve words.
+    ("I think that we should wait for the report before we decide anything",
+     "Nobody at the meeting said that we should wait any longer than this"),
     ("", "hello there"), ("hello there", ""),
 ])
 def test_texts_that_do_not_overlap_are_never_joined(left, right):
@@ -127,6 +131,15 @@ def test_a_long_dictation_keeps_every_word_once_and_reads_as_one_sentence(second
     assert text.count(".") == 1 and text.endswith(".")
     assert sum(ch.isupper() for ch in text) == 1
     assert max(n for n, _, _ in script.calls) <= MAX_WINDOW_SAMPLES
+
+
+def test_a_name_right_after_a_join_does_not_start_a_new_sentence():
+    # Every word is capitalized, so whichever one follows a join looks like the
+    # start of a sentence. The two halves are one text; no full stop belongs there.
+    names = [w.capitalize() for w in words(150)]
+    script = Script(names)
+    text = engine(script).transcribe(script.audio)
+    assert text == " ".join(names) + "."
 
 
 def test_pieces_without_a_shared_word_are_joined_plainly_and_lose_nothing(caplog):
