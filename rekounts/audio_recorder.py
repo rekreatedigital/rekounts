@@ -4,7 +4,10 @@ from collections import deque
 import numpy as np
 import sounddevice as sd
 
-from rekounts.device_utils import resolve_input_device
+from rekounts.device_utils import (
+    audio_lock, close_input_stream, ensure_initialized, open_input_stream,
+    rescan_if_idle, resolve_input_device,
+)
 
 SAMPLE_RATE = 16000  # faster-whisper expects 16 kHz mono
 
@@ -17,6 +20,7 @@ def _resolve(name):
     WDM-KS duplicates (only DirectSound and MME can capture at our 16 kHz) and
     refuse to open ASIO or pseudo devices.
     """
+    ensure_initialized(sd)
     try:
         hostapis = [dict(h) for h in sd.query_hostapis()]
     except Exception:
@@ -72,11 +76,8 @@ class AudioRecorder:
         self._preroll = deque()
         self._preroll_samples = 0
 
-        # Resolve once up front so fell_back_to_default is meaningful before the
-        # first start() (the controller reads it to warn about a missing mic).
-        self.device_name = self._resolve_name()
-        self._device_index = _resolve(self.device_name)
-        self.fell_back_to_default = self.device_name is not None and self._device_index is None
+        with audio_lock:
+            self._resolve_device()
 
     # --- device resolution -------------------------------------------------
     def _resolve_name(self):
@@ -87,12 +88,14 @@ class AudioRecorder:
                 pass
         return self._device
 
-    def _resolve_device(self):
+    def _resolve_device(self, *, rescan=False):
         """Re-resolve the configured device NAME to an index. Cheap; called on
         every start() so device/settings changes take effect."""
         name = self._resolve_name()
         self.device_name = name
         idx = _resolve(name)
+        if rescan and name and idx is None and rescan_if_idle(sd):
+            idx = _resolve(name)
         self._device_index = idx
         self.fell_back_to_default = name is not None and idx is None
         return idx
@@ -119,12 +122,12 @@ class AudioRecorder:
         # next recording with them made a fresh dictation open with up to
         # `preroll_seconds` of audio from the mic the user just moved away from.
         self._drop_preroll()
-        self._stream = sd.InputStream(
+        self._stream = open_input_stream(
+            sd,
             samplerate=self.sample_rate, channels=1, dtype="float32",
             device=idx, callback=self._callback,
         )
         self._open_device_index = idx
-        self._stream.start()
 
     def _drop_preroll(self):
         with self._lock:
@@ -134,8 +137,7 @@ class AudioRecorder:
     def _close_stream(self):
         if self._stream is not None:
             try:
-                self._stream.stop()
-                self._stream.close()
+                close_input_stream(self._stream)
             except Exception:
                 pass
         self._stream = None
@@ -147,10 +149,11 @@ class AudioRecorder:
         Call once at startup so even the first dictation has pre-roll."""
         if self.preroll_seconds <= 0:
             return
-        idx = self._resolve_device()
-        if self._stream is not None and self._open_device_index == idx:
-            return
-        self._open_stream(idx)
+        with audio_lock:
+            idx = self._resolve_device()
+            if self._stream is not None and self._open_device_index == idx:
+                return
+            self._open_stream(idx)
 
     def resync_device(self) -> bool:
         """Move the always-open pre-roll stream onto the CURRENTLY configured
@@ -172,32 +175,30 @@ class AudioRecorder:
           buffer, so a needless reopen would cost the next dictation its
           first syllable.
         """
-        if self.preroll_seconds <= 0 or self._stream is None:
-            return False
-        if self._recording:
-            return False
-        idx = self._resolve_device()
-        if self._open_device_index == idx:
-            return False
-        self._open_stream(idx)
-        return True
+        with audio_lock:
+            if self.preroll_seconds <= 0 or self._stream is None or self._recording:
+                return False
+            idx = self._resolve_device()
+            if self._open_device_index == idx:
+                return False
+            self._open_stream(idx)
+            return True
 
     # --- recording ---------------------------------------------------------
     def start(self) -> None:
-        idx = self._resolve_device()
-        if self.preroll_seconds > 0:
-            # Ensure the continuous stream is open on the right device, then seed
-            # the recording with whatever pre-roll we've buffered so far.
-            if self._stream is None or self._open_device_index != idx:
+        with audio_lock:
+            idx = self._resolve_device(rescan=True)
+            if self.preroll_seconds > 0:
+                if self._stream is None or self._open_device_index != idx:
+                    self._open_stream(idx)
+                with self._lock:
+                    self._frames = list(self._preroll)
+                    self._recording = True
+            else:
+                with self._lock:
+                    self._frames = []
+                    self._recording = True
                 self._open_stream(idx)
-            with self._lock:
-                self._frames = list(self._preroll)
-                self._recording = True
-        else:
-            with self._lock:
-                self._frames = []
-                self._recording = True
-            self._open_stream(idx)
 
     def stop(self) -> np.ndarray:
         with self._lock:
@@ -207,7 +208,8 @@ class AudioRecorder:
         # In pre-roll mode keep the stream open for the next recording; in legacy
         # mode release the mic as soon as we stop.
         if self.preroll_seconds <= 0:
-            self._close_stream()
+            with audio_lock:
+                self._close_stream()
         if not frames:
             return np.zeros(0, dtype="float32")
         return np.concatenate(frames, axis=0).flatten()
@@ -224,12 +226,13 @@ class AudioRecorder:
 
     def close(self) -> None:
         """Fully release the mic and drop all buffered audio from RAM."""
-        self._close_stream()
-        with self._lock:
-            self._recording = False
-            self._frames = []
-            self._preroll.clear()
-            self._preroll_samples = 0
+        with audio_lock:
+            self._close_stream()
+            with self._lock:
+                self._recording = False
+                self._frames = []
+                self._preroll.clear()
+                self._preroll_samples = 0
 
     def current_level(self, window_frames: int = 8) -> float:
         """RMS amplitude of the most recent captured chunks (0.0 if none).

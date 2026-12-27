@@ -110,6 +110,7 @@ class AppController:
         self._last_state = self.sm.state.value
         self._lifecycle_lock = threading.RLock()
         self._cancelling = False
+        self._missing_mic = None
         self._background = None
         self.last_timings = {}
 
@@ -249,9 +250,8 @@ class AppController:
             return False
         self._sync_state()
         try:
-            if getattr(self.recorder, "fell_back_to_default", False):
-                self.on_notice("Saved microphone not found — using system default.")
             self.recorder.start()
+            self._notify_mic_change()
             self._background = None
             # Older/custom recorder and transcriber adapters retain the whole-
             # clip path. The production pair provides this optional protocol.
@@ -281,6 +281,19 @@ class AppController:
             self.sm.to_idle()
             self._sync_state()
             return False
+
+    def _notify_mic_change(self):
+        # start() re-resolves the name and may recover a late virtual mic.
+        name = getattr(self.recorder, "device_name", None)
+        if getattr(self.recorder, "fell_back_to_default", False):
+            name = name or "Saved microphone"
+            if name != self._missing_mic:
+                self.on_notice(f"{name} isn't available - using your default microphone.")
+            self._missing_mic = name
+        else:
+            if name and name == self._missing_mic:
+                self.on_notice(f"{name} is available again - using it for dictation.")
+            self._missing_mic = None
 
     def stop_recording(self):
         with self._lifecycle_lock:

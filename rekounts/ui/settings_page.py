@@ -777,10 +777,19 @@ class SettingsPage(QtWidgets.QWidget):
             import sounddevice as sd
 
             from rekounts.audio_utils import normalize_gain
-            index = resolve_input_device(name, sd.query_devices())
-            rec = sd.rec(int(2 * 16000), samplerate=16000, channels=1,
-                         dtype="float32", device=index)
-            sd.wait()
+            from rekounts.device_utils import (
+                audio_lock, close_input_stream, ensure_initialized, open_input_stream,
+            )
+            with audio_lock:
+                ensure_initialized(sd)
+                index = resolve_input_device(name, sd.query_devices())
+                stream = open_input_stream(sd, samplerate=16000, channels=1,
+                                           dtype="float32", device=index, callback=None)
+            try:
+                rec, _ = stream.read(2 * 16000)
+            finally:
+                with audio_lock:
+                    close_input_stream(stream)
             audio = normalize_gain(rec.flatten())
             rms = float(np.sqrt(np.mean(audio ** 2))) if len(audio) else 0.0
             self.test_done.emit(_LEVEL_MESSAGES[classify_level(rms)])
