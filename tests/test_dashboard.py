@@ -15,8 +15,13 @@ from rekounts.history import History
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+QtCore = pytest.importorskip("PySide6.QtCore")
 
-from rekounts.ui.dashboard import Dashboard  # noqa: E402 (after importorskip)
+from rekounts.ui.dashboard import (  # noqa: E402 (after importorskip)
+    Dashboard,
+    DictationPage,
+    DictionaryPage,
+)
 from rekounts.ui.settings_page import SettingsPage  # noqa: E402
 
 
@@ -43,6 +48,24 @@ def hub(app, tmp_path, monkeypatch):
     d.close()
     d.deleteLater()
     history.close()
+
+
+# ============================================= words are shown as they were said
+@pytest.mark.parametrize("said", [
+    "If a <b and c> d then stop.",       # the page showed "If a d then stop."
+    "<b>Bold</b> move",
+    '<img src="//some.server/pixel.png"> hello',
+])
+def test_a_dictation_is_never_read_as_web_code(hub, said):
+    pages = hub.findChild(DictationPage), hub.findChild(DictionaryPage)
+    pages[0].history.add(said, said, 1.0)
+    pages[0].history.add_dictionary_word(said, said)
+    for page in pages:
+        page.refresh()
+    shown = [w for page in pages
+             for w in page.findChildren(QtWidgets.QLabel) if said in w.text()]
+    assert len(shown) == 3               # the dictation, the word, "sounds like"
+    assert {w.textFormat() for w in shown} == {QtCore.Qt.PlainText}
 
 
 # ============================================================ wiring contract

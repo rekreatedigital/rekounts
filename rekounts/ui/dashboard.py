@@ -45,6 +45,14 @@ def _clear_layout(layout):
             _clear_layout(item.layout())
 
 
+def _plain_label(text):
+    """A label for the user's own words. Left to itself Qt takes "a <b and c> d"
+    for web code: it hides that part, and would load a picture named in there."""
+    label = QtWidgets.QLabel(text)
+    label.setTextFormat(QtCore.Qt.PlainText)
+    return label
+
+
 # ============================================================ Dictation page
 class DictationPage(QtWidgets.QWidget):
     PAGE = 50
@@ -156,7 +164,7 @@ class DictationPage(QtWidgets.QWidget):
         left = QtWidgets.QVBoxLayout()
         left.setSpacing(5)
         text = entry.get("cleaned_text") or entry.get("raw_text") or ""
-        body = QtWidgets.QLabel(text)
+        body = _plain_label(text)
         body.setWordWrap(True)
         body.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         left.addWidget(body)
@@ -434,11 +442,11 @@ class DictionaryPage(QtWidgets.QWidget):
         lay.setContentsMargins(14, 10, 12, 10)
         col = QtWidgets.QVBoxLayout()
         col.setSpacing(2)
-        w = QtWidgets.QLabel(entry["word"])
+        w = _plain_label(entry["word"])
         w.setStyleSheet("font-weight: 600;")
         col.addWidget(w)
         if entry.get("sounds_like"):
-            sl = QtWidgets.QLabel(f"sounds like “{entry['sounds_like']}”")
+            sl = _plain_label(f"sounds like “{entry['sounds_like']}”")
             sl.setProperty("role", "meta")
             col.addWidget(sl)
         lay.addLayout(col, 1)
@@ -645,7 +653,7 @@ class Dashboard(QtWidgets.QWidget):
         row.setSpacing(9)
         self._avatar_label = QtWidgets.QLabel()
         self._avatar_label.setFixedSize(26, 26)
-        self._name_label = QtWidgets.QLabel()
+        self._name_label = _plain_label("")
         self._name_label.setStyleSheet(
             f"color: {TEXT}; font-size: 12px; font-weight: 600;")
         row.addWidget(self._avatar_label, 0)
