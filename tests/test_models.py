@@ -416,3 +416,31 @@ def test_a_local_directory_is_accepted_verbatim(tmp_path):
     custom = tmp_path / "my-own-model"
     custom.mkdir()
     assert models.ensure_model(str(custom), root=tmp_path) == custom
+
+
+def test_two_switches_to_the_same_missing_model_share_download(
+        tmp_path, fake_manifest, served, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(models, "hf_cache_dir", lambda: tmp_path / "cache")
+    entered, release, second = threading.Event(), threading.Event(), threading.Event()
+    download = models.download_model
+
+    def slow(*args, **kwargs):
+        if entered.is_set():
+            second.set()
+            return
+        entered.set()
+        assert release.wait(5)
+        download(*args, **kwargs)
+
+    monkeypatch.setattr(models, "download_model", slow)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(models.ensure_model, "testmodel", root=tmp_path)
+        assert entered.wait(3)
+        other = pool.submit(models.ensure_model, "testmodel", root=tmp_path)
+        second.wait(.2)
+        release.set()
+        assert first.result() == other.result()
+    assert not second.is_set(), "concurrent writers share the same .part files"

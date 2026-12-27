@@ -27,6 +27,7 @@ import json
 import logging
 import os
 import shutil
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -477,6 +478,9 @@ def _cleanup_parts(model_dir: Path) -> None:
 
 
 # --------------------------------------------------------------------- ensure
+_install_locks = {}
+
+
 def ensure_model(name, on_progress=None, root=None):
     """Return the local directory for `name`, fetching it if necessary.
 
@@ -496,10 +500,13 @@ def ensure_model(name, on_progress=None, root=None):
     spec = MANIFEST[name]
     root = root or models_dir()
     dest = root / name
-    if is_installed(name, root):
+    # Two rapid switches can target the same files while the first loader
+    # is still downloading. Only one writer may resume each .part file.
+    with _install_locks.setdefault(name, threading.Lock()):
+        if is_installed(name, root):
+            return dest
+        root.mkdir(parents=True, exist_ok=True)
+        if migrate_from_hf_cache(name, spec, dest, on_progress):
+            return dest
+        download_model(name, spec, dest, on_progress)
         return dest
-    root.mkdir(parents=True, exist_ok=True)
-    if migrate_from_hf_cache(name, spec, dest, on_progress):
-        return dest
-    download_model(name, spec, dest, on_progress)
-    return dest
