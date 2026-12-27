@@ -1,8 +1,9 @@
 # Fewer typos, no more waiting: what was wrong, what changed, what is left
 
 *Written 2026-12-27 by the conductor session, with GPT Astra 6.3 reviewing the
-code. Everything under "What changed" is built and tested on two branches.
-Nothing has been released, and no model file has been uploaded.*
+code. The last check before release followed on 2026-12-28. Everything under
+"What changed" is built and tested on three branches. Nothing has been released,
+and no model file has been uploaded.*
 
 ## The short version
 
@@ -114,6 +115,30 @@ and a hotkey self-repair that ran hundreds of times a day. Details are in the
 Costs: a 489 MB download, and about 0.8 GB of memory while running (0.5 GB with
 `small`).
 
+### Branch `fix/before-release`
+
+The whole app was tested once more, under load and against misuse. Most of what
+turned up is older than this work and is in every release so far.
+
+- **A copied number could close the app.** pywin32 takes text that looks like a
+  number for a memory address. The clipboard is now copied byte for byte.
+- **The hotkey was dead while a text was being written.** In a real log that was
+  1.6 seconds in the middle case and up to 15. A new recording now starts at once.
+- **Words got lost** when the app was quit, or when History was off and no text
+  field was in focus.
+- **Deleted dictations stayed readable** in the History file.
+- **ONNX Runtime reported its use to Windows.** Switched off.
+- **A fresh Windows install could not start**: `requests` was missing from the
+  requirements.
+
+GPT Astra wrote the changes for damaged or locked files, very long recordings and
+very large dictionaries. The rest, and the review of its work, is by the conductor
+session.
+
+Left as they are: a settings file edited by hand with a wrong type of value stops
+the start; an app that silently ignores a paste cannot be noticed; and a
+dictionary of 2,000 entries takes about 2.6 seconds to draw.
+
 ## Ideas that were tested and dropped
 
 - **Dictionary words as a hint to the new model.** It has a slot for earlier
@@ -128,11 +153,12 @@ Costs: a 489 MB download, and about 0.8 GB of memory while running (0.5 GB with
 ## What is left, in order
 
 1. Merge PR #16 (Mac) and PR #17 (0.4.4), then `fix/typos-freeze-mic`, then
-   `feat/faster-accurate-engine`.
+   `feat/faster-accurate-engine`, then `fix/before-release`.
 2. **Before a release that contains Nano:** publish its files with
    `python scripts/publish_models.py cohere-nano`. Until the release
    `models-nano-v1` exists, choosing Nano falls back to the installed model.
-3. Release for Windows, including the fixed-name copies `Rekounts-Setup.exe` and
+3. Update the libraries with `pip install -r requirements.txt`, build, and
+   release for Windows, including the fixed-name copies `Rekounts-Setup.exe` and
    `Rekounts-windows.zip` that the website button links to.
 4. On a real Mac: install, permissions, one long dictation, the same with Nano,
    and a microphone that is plugged in after the app has started. Looking for a

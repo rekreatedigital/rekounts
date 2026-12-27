@@ -61,6 +61,12 @@ to dictate."** (First launch is slower while the speech model loads.)
 - [ ] **Clipboard preservation** (paste mode): copy an image or a file in
       Explorer, dictate, then paste (Ctrl+V) elsewhere → your **original**
       clipboard content comes back, not just plain text.
+- [ ] **Copied numbers**: copy a phone number, then a single digit; dictate after
+      each and paste. → The number comes back, and Rekounts is still running.
+- [ ] **Clipboard history** (Windows, `Win+V`): dictate a sentence, press
+      `Win+V`. → The dictation is not in the list.
+- [ ] **Talk on**: say a long sentence, let go, and at once hold the hotkey again
+      and say another. → Both arrive, in that order.
 - [ ] **Held-modifier guard**: dictate with the Ctrl+Win hold gesture into
       Notepad → the paste must not open Windows' clipboard-history popup
       (that would mean Ctrl+V fired while Win was still down).
@@ -220,6 +226,9 @@ All of these live in **Settings → Audio**, under the microphone.
       the Hub's Dictation page (the text is still inserted); on → entries
       return. No relaunch needed for either direction.
 
+- [ ] With it still off, dictate with the desktop in front. → A window opens in
+      front with your text already selected. Turn the switch back on.
+
 ## Tray menu
 
 - [ ] **Microphone** and **Language** submenus show the current selection
@@ -234,6 +243,8 @@ All of these live in **Settings → Audio**, under the microphone.
       fresh install. Turn it on, restart the app, and confirm it stays silent
       when you are already up to date.
 - [ ] **Help** → opens the project README in your browser.
+- [ ] **Quit** right after letting go of the hotkey, then start again. → The last
+      dictation is in the Hub.
 - [ ] **Quit** → tray icon and pill disappear, process exits, the mic is
       released.
 
