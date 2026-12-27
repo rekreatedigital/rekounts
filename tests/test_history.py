@@ -53,6 +53,24 @@ def test_locked_commit_does_not_leave_a_phantom_history_entry(store):
     assert [r["cleaned_text"] for r in store.page()] == ["Second"]
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_damaged_history_allows_startup_without_replacing_the_file(tmp_path, enabled, monkeypatch):
+    path = tmp_path / "history.db"
+    path.write_bytes(b"SQLite format 3\0truncated")
+    monkeypatch.setattr("rekounts.history.default_history_path", lambda: path)
+    notices = []
+    history = History.for_app(enabled, notices.append)
+    try:
+        assert "lost on quit" in notices[0]
+        history.add("draft", "Draft", 1, inserted=False)
+        assert history.count() == int(enabled)
+        assert history.dictionary_words() == []
+    finally:
+        history.close()
+    assert path.read_bytes() == b"SQLite format 3\0truncated"
+    path.unlink()  # no handle left open on the failed connection
+
+
 def test_word_count_falls_back_to_raw_when_cleaned_empty(store):
     store.add("one two three", "", 1.0)
     assert store.page(0, 1)[0]["word_count"] == 3

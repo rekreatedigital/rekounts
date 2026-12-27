@@ -52,7 +52,20 @@ class History:
         # A single connection shared across threads; the lock below serializes use.
         self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
-        self._init_db()
+        try:
+            self._init_db()
+        except sqlite3.Error:
+            self._conn.close()
+            raise
+
+    @classmethod
+    def for_app(cls, enabled, notify):
+        try:
+            return cls(enabled=enabled)
+        except (OSError, sqlite3.Error):
+            notify("Cannot open history.db. History and dictionary changes will "
+                   "be lost on quit. Copy any needed text before closing Rekounts.")
+            return cls(":memory:", enabled=enabled)
 
     def _init_db(self):
         with self._lock:

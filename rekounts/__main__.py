@@ -893,7 +893,7 @@ def _run():
     # below. They read the History, which needs Qt-free construction — History
     # imports only sqlite3, so it is safe to build here, before Qt.
     from rekounts.history import History
-    history = History(enabled=bool(cfg.get("history_enabled")))
+    history = History.for_app(bool(cfg.get("history_enabled")), notices.deliver)
     hotwords_provider, replacements_provider = _dictionary_providers(history)
 
     # Everything the transcriber needs that the user can change at runtime is
