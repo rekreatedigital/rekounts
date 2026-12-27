@@ -298,9 +298,11 @@ def build_replacements(pairs):
     entries = sorted(cleaned.values(), key=lambda p: len(p[0]), reverse=True)
     # Whitespace inside a phrase matches any run of whitespace, so "sounds like"
     # still matches a transcript that came out as "sounds  like".
-    alts = [f"(?P<{_GROUP}{i}>" + r"\s+".join(re.escape(w) for w in heard.split()) + ")"
+    # Mark only the winning rule. Opening a capture before every failed
+    # alternative makes the regex engine repeatedly clear earlier group slots.
+    alts = [r"\s+".join(re.escape(w) for w in heard.split()) + rf"(?!\w)(?P<{_GROUP}{i}>)"
             for i, (heard, _) in enumerate(entries)]
-    pattern = re.compile(r"(?<!\w)(?:" + "|".join(alts) + r")(?!\w)", re.IGNORECASE)
+    pattern = re.compile(r"(?<!\w)(?:" + "|".join(alts) + ")", re.IGNORECASE)
     lookup = {f"{_GROUP}{i}": correct for i, (_, correct) in enumerate(entries)}
     return pattern, lookup
 

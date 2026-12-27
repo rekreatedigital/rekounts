@@ -1,4 +1,6 @@
 """sounds_like -> correct spelling replacement in the text cleaner."""
+import time
+
 from rekounts.text_cleaner import TextCleaner
 
 
@@ -20,6 +22,14 @@ def test_no_provider_changes_nothing():
 
 def test_empty_provider_list_changes_nothing():
     assert cleaner([]).clean("cooper netties") == "cooper netties"
+
+
+def test_large_dictionary_does_not_stall_on_unrelated_words():
+    c = cleaner([(f"heard {i}", f"Correct{i}") for i in range(2000)])
+    text = "We could try another approach. " * 600
+    started = time.process_time()
+    assert c.clean(text + "heard 1999") == text + "Correct1999"
+    assert time.process_time() - started < 1.5
 
 
 def test_positional_construction_still_works():
