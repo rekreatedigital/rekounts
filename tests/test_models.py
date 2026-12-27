@@ -430,6 +430,24 @@ def test_ensure_is_a_no_op_once_installed(tmp_path, fake_manifest, served):
     assert len(served["urls"]) == calls, "a warm start must not re-fetch"
 
 
+def test_install_retries_a_temporary_lock_on_the_verified_part(
+        tmp_path, fake_manifest, served, monkeypatch):
+    replace = models.os.replace
+    attempts = []
+
+    def busy_once(source, target):
+        attempts.append(target)
+        if len(attempts) == 1:
+            raise PermissionError("file in use")
+        replace(source, target)
+
+    monkeypatch.setattr(models.os, "replace", busy_once)
+    monkeypatch.setattr(models.time, "sleep", lambda _: None)
+    models.download_model("testmodel", fake_manifest, tmp_path / "testmodel")
+    assert models.is_installed("testmodel", tmp_path)
+    assert len(served["urls"]) == len(BLOBS)
+
+
 def test_an_unknown_model_raises_rather_than_guessing(tmp_path):
     with pytest.raises(models.ModelUnavailable):
         models.ensure_model("no-such-model", root=tmp_path)

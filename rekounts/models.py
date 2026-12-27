@@ -448,6 +448,7 @@ def download_model(name, spec, dest, on_progress=None):
             try:
                 _http_download(url, part, meta["size"], _on_bytes)
                 _verify_file(part, meta, name, filename)
+                os.replace(part, final)
                 break
             except ModelVerificationError as e:
                 # A corrupt download won't fix itself by resuming — discard and
@@ -465,7 +466,6 @@ def download_model(name, spec, dest, on_progress=None):
         else:
             raise RuntimeError(
                 f"could not download {name}/{filename} from {url}: {last_err}")
-        os.replace(part, final)
         done = base_done + meta["size"]
         if on_progress:
             on_progress(Progress(name, "download", filename, done, total))
