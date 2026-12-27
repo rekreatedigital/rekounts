@@ -44,6 +44,7 @@ class History:
 
     def __init__(self, path: Path | None = None, enabled: bool = True):
         self.path = Path(path) if path else default_history_path()
+        self.temporary = str(self.path) == ":memory:"
         # Mutable so the app can flip it live when the user toggles the privacy
         # setting without rebuilding the store.
         self.enabled = enabled

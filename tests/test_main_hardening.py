@@ -22,6 +22,26 @@ from rekounts.__main__ import (ModelReloadGate, NotificationBuffer,
 from rekounts.hotkey_manager import HotkeyManager
 
 
+def test_temporary_history_does_not_count_as_a_durable_recovery_copy(tmp_path, monkeypatch):
+    from types import CellType, CodeType, FunctionType
+    from unittest.mock import Mock
+    from rekounts.history import History
+
+    db = tmp_path / "history.db"
+    db.write_bytes(b"damaged")
+    monkeypatch.setattr("rekounts.history.default_history_path", lambda: db)
+    history = History.for_app(True, Mock())
+    try:
+        cells = {"bridge": CellType(Mock()), "history": CellType(history)}
+        code = next(c for c in app_main._run.__code__.co_consts
+                    if isinstance(c, CodeType) and c.co_name == "record_result")
+        record = FunctionType(code, vars(app_main), closure=tuple(cells[k] for k in code.co_freevars))
+        assert record("word", "Word", 1.0, False) is False
+        assert history.page()[0]["cleaned_text"] == "Word"
+    finally:
+        history.close()
+
+
 @pytest.fixture
 def preserve_root_logging():
     """setup_logging() calls logging.basicConfig, which mutates global state."""

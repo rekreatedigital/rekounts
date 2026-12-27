@@ -728,7 +728,7 @@ class Dashboard(QtWidgets.QWidget):
         editor = QtWidgets.QPlainTextEdit(self)
         editor.setWindowFlag(QtCore.Qt.Window)
         editor.setAttribute(QtCore.Qt.WA_DeleteOnClose)
-        editor.setWindowTitle("Insertion incomplete and no History copy — copy before closing")
+        editor.setWindowTitle("Insertion incomplete — copy this unsaved text before closing")
         editor.setReadOnly(True)
         editor.setPlainText(text)
         editor.resize(640, 400)

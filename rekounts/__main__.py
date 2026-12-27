@@ -1109,6 +1109,8 @@ def _run():
     # exactly why the pending state goes here and not (only) to a toast.
     if hasattr(overlay, "set_pending"):
         pending.sinks.append(overlay.set_pending)
+    if history.temporary:
+        pending.set("history", "History and dictionary changes will be lost on quit.")
     overlay.level_provider = recorder.current_level
     overlay.set_hotkey_label(_hotkey_label(cfg))
     overlay.set_pill_enabled(bool(cfg.get("show_pill")))
@@ -1119,7 +1121,7 @@ def _run():
         if history.add(raw, cleaned, duration_s, inserted) is None:
             return False
         bridge.result.emit(raw, cleaned, duration_s, inserted)
-        return True
+        return not history.temporary
 
     # The sticky note. Built here — not lazily on first open — so the tray entry
     # is instant and, more importantly, so the saved note is read once at
