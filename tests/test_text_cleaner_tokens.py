@@ -144,3 +144,24 @@ def test_right_as_a_direction_is_not_a_filler(sentence):
 
 def test_right_as_a_filler_is_still_removed():
     assert app_cleaner().clean("We won, right, and moved on.") == "We won, and moved on."
+
+
+def test_consecutive_sentences_after_removed_fillers():
+    assert app_cleaner().clean("It worked. Um, yes. Uh, good.") == "It worked. Yes. Good."
+
+
+def test_capitalization_only_checks_nearby_text(monkeypatch):
+    from rekounts import text_cleaner
+
+    pattern = text_cleaner._NOT_A_SENTENCE_END
+
+    class LocalSearch:
+        def search(self, text, start=0, end=None):
+            end = len(text) if end is None else end
+            assert end - start < 100
+            return pattern.search(text, start, end)
+
+    monkeypatch.setattr(text_cleaner, "_NOT_A_SENTENCE_END", LocalSearch())
+    sentence = "Meet me at 3:30 p.m. tomorrow."
+    transcript = " ".join([sentence] * 600)
+    assert app_cleaner().clean(transcript) == transcript

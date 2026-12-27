@@ -407,9 +407,13 @@ class TextCleaner:
             return m.group(1) + _cap_word(word)
 
         def cap_after_sentence(m):
+            # Every exception fits in the last few characters (for longer
+            # initials the final two components suffice). Never rescan the
+            # entire transcript for each potential sentence.
             return m.group(0) if _NOT_A_SENTENCE_END.search(
-                m.string[:m.end(1)].rstrip()) else cap(m)
+                m.string, max(0, m.start() - 16), m.start() + 1) else cap(m)
 
         text = re.sub(r"^(\s*)([a-z]\S*)", cap, text)
         # Not across a closing quote: '"Coming?" she asked.' is one sentence.
-        return re.sub(r"([.!?]\s+)([a-z]\S*)", cap_after_sentence, text)
+        # Leave the last stop for the next match ("yes. good.").
+        return re.sub(r"([.!?]\s+)([a-z]\S*?)(?=[.!?]?(?:\s|$))", cap_after_sentence, text)
