@@ -299,7 +299,10 @@ class AppController:
         with self._lifecycle_lock:
             if not self.sm.to_processing():
                 return
+            prepared_at_stop_s = 0.0
             if self._background is not None:
+                # An in-flight decode can finish before _process even starts.
+                prepared_at_stop_s = self._background.completed_samples / 16000
                 self._background.stop()
             self._cancel_autostop()
             self._sync_state()
@@ -309,9 +312,9 @@ class AppController:
         self._notify_recording_ended()
         self.on_overlay_hide()
         if self.run_async:
-            self.run_async(self._process)
+            self.run_async(lambda: self._process(prepared_at_stop_s))
         else:
-            self._process()
+            self._process(prepared_at_stop_s)
 
     def cancel_recording(self):
         with self._lifecycle_lock:
@@ -357,7 +360,7 @@ class AppController:
         # PROCESSING: ignore
 
     # --- heavy pipeline (runs off UI thread in production) ------------------
-    def _process(self):
+    def _process(self, prepared_at_stop_s):
         started = time.perf_counter()
         background, self._background = self._background, None
         try:
@@ -366,15 +369,21 @@ class AppController:
             if duration_s < self.min_seconds:
                 return
             decoding = time.perf_counter()
-            prepared_s = 0.0
-            if background is not None and background.transcriber is self.transcriber:
+            prepared_s = join_wait_s = 0.0
+            reuse = background is not None and background.transcriber is self.transcriber
+            if background is not None:
+                if not reuse:
+                    # A model reload won mid-recording. Use it consistently.
+                    background.cancel()
+                # finish() also joins (idempotently) before decoding the tail.
+                # Drain here so the wait excludes that final decode.
+                joining = time.perf_counter()
+                background.join()
+                join_wait_s = time.perf_counter() - joining
+            if reuse:
                 raw = background.finish(audio)
                 prepared_s = background.completed_samples / 16000
             else:
-                if background is not None:
-                    # A model reload won mid-recording. Use it consistently.
-                    background.cancel()
-                    background.join()
                 raw = self.transcriber.transcribe(normalize_gain(audio))
             decoded = time.perf_counter()
             self._finish_final(raw, duration_s)
@@ -384,9 +393,11 @@ class AppController:
                 "transcribe_after_stop_s": decoded - decoding,
                 "finish_s": finished - decoded,
                 "total_after_stop_s": finished - started,
+                "prepared_at_stop_s": prepared_at_stop_s, "join_wait_s": join_wait_s,
             }
             log.info("dictation timing audio_s=%.3f prepared_audio_s=%.3f "
-                     "transcribe_after_stop_s=%.3f finish_s=%.3f total_after_stop_s=%.3f",
+                     "transcribe_after_stop_s=%.3f finish_s=%.3f total_after_stop_s=%.3f "
+                     "prepared_at_stop_s=%.3f join_wait_s=%.3f",
                      *self.last_timings.values())
         except Exception as e:
             self.on_error(f"Transcription failed: {e}")

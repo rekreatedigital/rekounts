@@ -60,6 +60,14 @@ def test_full_cycle_inserts_cleaned_text():
     assert ctrl.sm.state == DictationState.IDLE
 
 
+def test_whole_clip_has_no_prepared_audio_or_join_delay():
+    ctrl, *_ = make()
+    ctrl.start_recording()
+    ctrl.stop_recording()
+    assert ctrl.last_timings["prepared_at_stop_s"] == 0
+    assert ctrl.last_timings["join_wait_s"] == 0
+
+
 def test_too_short_audio_skips_transcription():
     ctrl, rec, trans, inserted = make(audio_len=1600, raw_text="hello")  # 0.1s
     ctrl.start_recording()
