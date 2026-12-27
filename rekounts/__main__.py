@@ -1478,6 +1478,12 @@ def _run():
     def language_changed(code):
         cfg.set("language", code)
         cfg.save()
+        # A tray change must also move the Hub selection, otherwise choosing
+        # the previous language there emits no change and cannot switch back.
+        language_box = getattr(settings_page, "language", None)
+        if language_box is not None:
+            with QtCore.QSignalBlocker(language_box):
+                language_box.setCurrentIndex(language_box.findData(code))
         # Nothing to push: the transcriber reads the language from config on
         # every transcribe() call, so this is already in effect — including for
         # a replacement transcriber a model reload installs later. Only a
