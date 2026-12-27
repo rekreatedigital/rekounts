@@ -38,7 +38,7 @@ def app_cleaner():
 
 @pytest.mark.parametrize("sentence", [
     # numbers
-    "Ask GPT Astra 6.3 to check your work.",
+    "Please move to version 6.3 before noon.",
     "We shipped v0.4.4 last month.",
     "It costs 1,500 pesos, or 2,000,000 for all of them.",
     "Meet me at 3:30, or at 10:45 PM.",

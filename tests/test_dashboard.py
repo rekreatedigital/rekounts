@@ -103,6 +103,8 @@ def test_unsaved_dictation_is_selectable_plain_text_in_its_own_window(hub):
     assert editor.isVisible() and editor.isReadOnly()
     assert editor.toPlainText() == text
     assert "copy" in editor.windowTitle().lower()
+    assert editor.windowFlags() & QtCore.Qt.WindowStaysOnTopHint
+    assert editor.textCursor().selectedText() == text
     editor.close()
 
 

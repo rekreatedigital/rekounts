@@ -726,11 +726,13 @@ class Dashboard(QtWidgets.QWidget):
     def recover_dictation(self, text):
         """Last copy when insertion failed and History could not keep it."""
         editor = QtWidgets.QPlainTextEdit(self)
-        editor.setWindowFlag(QtCore.Qt.Window)
+        # On top: Windows may open a background program's window behind yours.
+        editor.setWindowFlags(QtCore.Qt.Window | QtCore.Qt.WindowStaysOnTopHint)
         editor.setAttribute(QtCore.Qt.WA_DeleteOnClose)
-        editor.setWindowTitle("Insertion incomplete — copy this unsaved text before closing")
+        editor.setWindowTitle("Not inserted and not saved: copy this text before closing")
         editor.setReadOnly(True)
         editor.setPlainText(text)
+        editor.selectAll()
         editor.resize(640, 400)
         editor.show()
 
