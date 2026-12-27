@@ -929,7 +929,7 @@ def _run():
                         name, loaded)
             notify("Model %r is not available — using %s instead." % (name, loaded))
             model_dir = models.ensure_model(loaded, on_progress=on_progress)
-        except RuntimeError as e:
+        except (RuntimeError, OSError) as e:
             # A failed download (offline, unreachable host, missing release
             # asset) must not be a dead app when a model already sits on disk —
             # run with what we have and say so. ensure_model on an installed
@@ -953,8 +953,24 @@ def _run():
             # Name the model actually loaded, which is not `name` on the
             # fallback path above.
             notify("Speech model ready (%s)." % loaded)
-        t = engine_class(loaded)(str(model_dir), device, cfg.get("language"),
-                                 beam_size=cfg.get("beam_size"))
+        try:
+            t = engine_class(loaded)(str(model_dir), device, cfg.get("language"),
+                                     beam_size=cfg.get("beam_size"))
+        except Exception:
+            # The native loader can reject files that passed the quick disk
+            # checks. A live reload already has a working engine to keep.
+            if generation is not None:
+                raise
+            fallback = pick_installed_fallback(
+                loaded, DEFAULTS["model"], language=cfg.get("language"))
+            if fallback is None:
+                raise
+            log.exception("model %r failed to load; using %r", loaded, fallback)
+            notify("Couldn't load %s. Using installed %s instead." % (loaded, fallback))
+            loaded = fallback
+            model_dir = models.ensure_model(loaded, on_progress=on_progress)
+            t = engine_class(loaded)(str(model_dir), device, cfg.get("language"),
+                                     beam_size=cfg.get("beam_size"))
         t.model_sig = (loaded, device)
         _attach_provider(t, "hotwords_provider", hotwords_provider)
         # Re-attached on EVERY build, so a transcriber swapped in by a model

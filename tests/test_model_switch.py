@@ -180,3 +180,26 @@ def test_fallback_cannot_install_for_a_language_changed_during_warmup(switch, mo
     switch.jobs.pop()()
     assert switch.controller.transcriber.name == "small"
     assert switch.apply()
+
+
+@pytest.mark.parametrize("stage", ["folder", "load"])
+def test_damaged_nano_at_startup_uses_installed_whisper(switch, monkeypatch, stage):
+    switch.installed.add("cohere-nano")
+    if stage == "folder":
+        ensure = models.ensure_model
+
+        def broken(name, **kwargs):
+            if name == "cohere-nano":
+                raise FileExistsError("a file occupies the model directory")
+            return ensure(name, **kwargs)
+
+        monkeypatch.setattr(models, "ensure_model", broken)
+    else:
+        engine = main.engine_class
+
+        def damaged(*args, **kwargs):
+            raise ValueError("invalid model config")
+
+        monkeypatch.setattr(main, "engine_class",
+                            lambda n: damaged if n == "cohere-nano" else engine(n))
+    assert switch.build("cohere-nano", "cpu").name == "small"
