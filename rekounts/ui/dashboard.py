@@ -203,7 +203,7 @@ class DictationPage(QtWidgets.QWidget):
     def _copy(self, text, button):
         QtWidgets.QApplication.clipboard().setText(text)
         button.setText("Copied")
-        QtCore.QTimer.singleShot(1200, lambda: button.setText("Copy"))
+        QtCore.QTimer.singleShot(1200, button, lambda: button.setText("Copy"))
 
     def _delete(self, entry_id):
         self.history.delete(entry_id)

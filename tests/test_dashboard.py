@@ -161,6 +161,26 @@ def test_result_refreshes_the_visible_dictation_page(hub):
     assert any(e.get("cleaned_text") == "Hello world." for e in dict_page._loaded)
 
 
+def test_copy_feedback_expires_safely_if_history_refreshes(hub, monkeypatch):
+    import sys
+    from unittest.mock import Mock
+    from PySide6 import QtCore
+
+    monkeypatch.setattr(QtWidgets.QApplication, "clipboard", Mock())
+    schedule = QtCore.QTimer.singleShot
+    monkeypatch.setattr(QtCore.QTimer, "singleShot", lambda delay, *args: schedule(0, *args))
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda *args: errors.append(args[1]))
+    page = hub.pages[0][1]
+    page.history.add("text", "Text", 1)
+    page.refresh()
+    next(b for b in page.findChildren(QtWidgets.QPushButton) if b.text() == "Copy").click()
+    page.refresh()
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    QtCore.QCoreApplication.processEvents()
+    assert not errors
+
+
 def test_result_refreshes_the_visible_insights_page(hub):
     ins_page = hub.pages[1][1]
     hub.stack.setCurrentIndex(1)                 # Insights is visible
