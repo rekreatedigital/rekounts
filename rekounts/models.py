@@ -213,12 +213,13 @@ def sha256_file(path: Path, chunk: int = 1 << 20) -> str:
     return h.hexdigest()
 
 
-def _sizes_match(model_dir: Path, spec: dict) -> bool:
-    """Fast presence/size check for every manifest file (no hashing)."""
+def _sizes_match(model_dir: Path, spec: dict, verified_at: int) -> bool:
+    """Trust only files unchanged since the installation was verified."""
     for filename, meta in spec["files"].items():
         p = model_dir / filename
         try:
-            if p.stat().st_size != meta["size"]:
+            info = p.stat()
+            if info.st_size != meta["size"] or info.st_mtime_ns > verified_at:
                 return False
         except OSError:
             return False
@@ -246,12 +247,13 @@ def is_installed(name: str, root: Path | None = None) -> bool:
     model_dir = (root or models_dir()) / name
     lock = model_dir / _LOCK_FILE
     try:
+        verified_at = lock.stat().st_mtime_ns
         recorded = json.loads(lock.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     if not isinstance(recorded, dict) or recorded.get("files") != _manifest_signature(spec):
         return False
-    return _sizes_match(model_dir, spec)
+    return _sizes_match(model_dir, spec, verified_at)
 
 
 def installed_path(name: str, root: Path | None = None) -> Path | None:
@@ -415,7 +417,10 @@ def download_model(name, spec, dest, on_progress=None):
     done = 0
     for filename, meta in spec["files"].items():
         final = dest / filename
-        if final.exists() and final.stat().st_size == meta["size"]:
+        # An old or incomplete installation has no trustworthy marker. Never
+        # certify a same-sized file from it without checking its contents.
+        if (final.is_file() and final.stat().st_size == meta["size"]
+                and sha256_file(final) == meta["sha256"]):
             done += meta["size"]  # already fetched on a previous run
             continue
         url = file_url(name, filename)

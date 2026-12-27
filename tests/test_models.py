@@ -285,6 +285,24 @@ def test_non_object_marker_counts_as_damaged(tmp_path, fake_manifest, served):
     assert not models.is_installed("testmodel", tmp_path)
 
 
+@pytest.mark.parametrize("marker", [True, False])
+def test_same_size_damage_is_repaired_before_certifying_install(
+        tmp_path, fake_manifest, served, monkeypatch, marker):
+    import os
+    monkeypatch.setattr(models, "hf_cache_dir", lambda: tmp_path / "cache")
+    dest = models.ensure_model("testmodel", root=tmp_path)
+    lock = dest / models._LOCK_FILE
+    path = dest / "model.bin"
+    path.write_bytes(b"X" * len(BLOBS["model.bin"]))
+    os.utime(path, (lock.stat().st_mtime + 2,) * 2)
+    if not marker:
+        lock.unlink()
+    served["urls"].clear()
+    models.ensure_model("testmodel", root=tmp_path)
+    assert path.read_bytes() == BLOBS["model.bin"]
+    assert served["urls"] == [models.file_url("testmodel", "model.bin")]
+
+
 # -------------------------------------------------------------- HF-cache migration
 def _build_fake_hf_cache(root, upstream, blobs, revision="abc123"):
     """Reproduce huggingface_hub's on-disk layout (snapshots/<rev>/<file>)."""
