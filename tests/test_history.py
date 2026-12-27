@@ -71,6 +71,32 @@ def test_damaged_history_allows_startup_without_replacing_the_file(tmp_path, ena
     path.unlink()  # no handle left open on the failed connection
 
 
+def test_damaged_recent_page_cannot_hide_a_new_undelivered_entry(tmp_path, monkeypatch):
+    path = tmp_path / "history.db"
+    monkeypatch.setattr("rekounts.history.default_history_path", lambda: path)
+    original = History(path)
+    size = original._conn.execute("PRAGMA page_size").fetchone()[0]
+    with original._conn as db:
+        db.executemany("INSERT INTO entries(timestamp, cleaned_text) VALUES (?, ?)",
+                       [("2026-01-01", "draft " * 100)] * 40)
+    original.close()
+    # Leave the schema and final leaf intact so both open and INSERT still work.
+    data = path.read_bytes()
+    last = data.rfind(b"draft ") // size
+    with path.open("r+b") as f:
+        f.seek((last - 1) * size)
+        f.write(bytes(size))
+
+    notices = []
+    h = History.for_app(True, notices.append)
+    try:
+        h.add("new", "New", 1, inserted=False)
+        assert h.page()[0]["cleaned_text"] == "New"
+        assert notices
+    finally:
+        h.close()
+
+
 def test_word_count_falls_back_to_raw_when_cleaned_empty(store):
     store.add("one two three", "", 1.0)
     assert store.page(0, 1)[0]["word_count"] == 3

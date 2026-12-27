@@ -60,9 +60,16 @@ class History:
 
     @classmethod
     def for_app(cls, enabled, notify):
+        history = None
         try:
-            return cls(enabled=enabled)
+            history = cls(enabled=enabled)
+            # SQLite can still accept inserts when the Hub's first page is
+            # unreadable. Check that recovery path without scanning the archive.
+            history.page()
+            return history
         except (OSError, sqlite3.Error):
+            if history is not None:
+                history.close()
             notify("Cannot open history.db. History and dictionary changes will "
                    "be lost on quit. Copy any needed text before closing Rekounts.")
             return cls(":memory:", enabled=enabled)
