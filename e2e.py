@@ -1,0 +1,453 @@
+"""A whole dictation the way a person does it: microphone, hotkey, speech, text in another program.
+
+Throwaway check for one release. It presses keys, moves the mouse and changes the clipboard, so it only
+runs on GitHub's throwaway computers.        usage: e2e.py <folder with the downloads>
+"""
+import ctypes, difflib, hashlib, http.server, json, os, re, sqlite3, subprocess, sys, threading, time, traceback, wave
+from ctypes import wintypes as w
+from pathlib import Path
+
+
+def second_program(path):
+    """`e2e.py --window <file>`: a small program with a text field. It writes what is in the field to a file."""
+    import tkinter as tk
+    root = tk.Tk(); root.title("Second program"); root.geometry("860x500+60+60")
+    field = tk.Text(root, font=("Segoe UI", 16), wrap="word"); field.pack(fill="both", expand=True); field.focus_set(); last = [None]
+    def look():
+        now = field.get("1.0", "end-1c")
+        if now != last[0]:
+            try: Path(path + ".new").write_text(now, encoding="utf-8"); os.replace(path + ".new", path); last[0] = now
+            except OSError: pass                      # being read right now: next time
+        root.after(30, look)
+    look(); root.mainloop()
+
+
+if sys.argv[1:2] == ["--window"]: second_program(sys.argv[2]); sys.exit()
+if os.environ.get("GITHUB_ACTIONS") != "true": sys.exit("Only for throwaway computers: this presses keys and changes the clipboard.")
+
+import winsound
+from PIL import ImageGrab
+
+FILES = Path(sys.argv[1]).resolve(); OUT = Path("out").resolve(); OUT.mkdir(exist_ok=True)
+DATA = Path(os.environ["APPDATA"]) / "Rekounts"; LOG = DATA / "logs/rekounts.log"
+MENU = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs"
+T0 = time.time(); checks, stories = [], []
+
+
+def say(text): print(f"[{time.time() - T0:6.1f}] {text}", flush=True)
+
+
+def check(what, ok, detail=""):
+    checks.append((bool(ok), what, str(detail))); say(("ok    " if ok else "FAIL  ") + what + (f"  [{detail}]" if detail != "" else ""))
+    return bool(ok)
+
+
+def shot(name):
+    try: ImageGrab.grab(include_layered_windows=True).save(OUT / (re.sub(r"[^\w-]+", "-", name) + ".png"))
+    except Exception as e: say(f"no screenshot of {name}: {e}")
+
+
+def ps(command, timeout=90):
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false;" + command],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    return (r.stdout + r.stderr).strip("\ufeff \r\n")
+
+
+# --- Windows -------------------------------------------------------------------------------------------------
+u, k = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+EACH = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+for lib, name, result, *args in (
+        (u, "GetForegroundWindow", w.HWND), (u, "SetForegroundWindow", w.BOOL, w.HWND), (u, "GetClassNameW", ctypes.c_int, w.HWND, w.LPWSTR, ctypes.c_int),
+        (u, "GetWindowTextW", ctypes.c_int, w.HWND, w.LPWSTR, ctypes.c_int), (u, "GetWindowThreadProcessId", w.DWORD, w.HWND, ctypes.POINTER(w.DWORD)),
+        (u, "EnumWindows", w.BOOL, EACH, w.LPARAM), (u, "EnumChildWindows", w.BOOL, w.HWND, EACH, w.LPARAM), (u, "IsWindowVisible", w.BOOL, w.HWND),
+        (u, "ShowWindow", w.BOOL, w.HWND, ctypes.c_int), (u, "SetWindowPos", w.BOOL, w.HWND, w.HWND, *[ctypes.c_int] * 4, w.UINT), (u, "GetWindowRect", w.BOOL, w.HWND, ctypes.POINTER(w.RECT)),
+        (u, "SendMessageTimeoutW", ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPVOID, w.UINT, w.UINT, ctypes.POINTER(ctypes.c_size_t)), (u, "GetAsyncKeyState", ctypes.c_short, ctypes.c_int),
+        (u, "GetClipboardSequenceNumber", w.DWORD), (u, "OpenClipboard", w.BOOL, w.HWND), (u, "CloseClipboard", w.BOOL), (u, "EnumClipboardFormats", w.UINT, w.UINT),
+        (u, "GetClipboardData", w.HANDLE, w.UINT), (u, "GetClipboardFormatNameW", ctypes.c_int, w.UINT, w.LPWSTR, ctypes.c_int),
+        (k, "GlobalSize", ctypes.c_size_t, w.HANDLE), (k, "GlobalLock", w.LPVOID, w.HANDLE), (k, "GlobalUnlock", w.BOOL, w.HANDLE),
+        (k, "OpenProcess", w.HANDLE, w.DWORD, w.BOOL, w.DWORD), (k, "CloseHandle", w.BOOL, w.HANDLE), (k, "WaitForSingleObject", w.DWORD, w.HANDLE, w.DWORD),
+        (k, "GetExitCodeProcess", w.BOOL, w.HANDLE, ctypes.POINTER(w.DWORD)), (k, "QueryFullProcessImageNameW", w.BOOL, w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD))):
+    f = getattr(lib, name); f.restype, f.argtypes = result, args
+
+
+class KI(ctypes.Structure): _fields_ = [("vk", w.WORD), ("scan", w.WORD), ("flags", w.DWORD), ("time", w.DWORD), ("extra", ctypes.c_size_t)]
+class MI(ctypes.Structure): _fields_ = [("dx", w.LONG), ("dy", w.LONG), ("data", w.DWORD), ("flags", w.DWORD), ("time", w.DWORD), ("extra", ctypes.c_size_t)]
+class IU(ctypes.Union): _fields_ = [("ki", KI), ("mi", MI)]
+class INPUT(ctypes.Structure): _fields_ = [("type", w.DWORD), ("u", IU)]
+u.SendInput.argtypes = [w.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+
+# Scan codes, as a keyboard sends them. Above 0xFF: an "extended" key.
+SCAN = {"ctrl": 0x1D, "win": 0x15B, "v": 0x2F, "a": 0x1E, "end": 0x14F, "del": 0x153, "esc": 0x01}
+
+
+def key(name, down=True):
+    s, i = SCAN[name], INPUT(type=1); i.u.ki = KI(0, s & 0xFF, 8 | (s > 0xFF) | (0 if down else 2), 0, 0)
+    if u.SendInput(1, ctypes.byref(i), ctypes.sizeof(i)) != 1: raise OSError(f"Windows refused the key {name}")
+
+
+def chord(*names):
+    for n in names: key(n); time.sleep(.03)
+    for n in reversed(names): key(n, False); time.sleep(.03)
+
+
+def click(x, y):
+    u.SetCursorPos(int(x), int(y)); time.sleep(.08)
+    for flag in (2, 4):
+        i = INPUT(type=0); i.u.mi = MI(0, 0, 0, flag, 0, 0); u.SendInput(1, ctypes.byref(i), ctypes.sizeof(i)); time.sleep(.05)
+
+
+def label(h, call=u.GetWindowTextW):
+    b = ctypes.create_unicode_buffer(300); call(h, b, 300); return b.value
+
+
+def exe_of(h):
+    pid = w.DWORD(); u.GetWindowThreadProcessId(h, ctypes.byref(pid)); p = k.OpenProcess(0x1000, False, pid.value)
+    if not p: return "?"
+    b, n = ctypes.create_unicode_buffer(600), w.DWORD(600); k.QueryFullProcessImageNameW(p, 0, b, ctypes.byref(n)); k.CloseHandle(p); return b.value
+
+
+def windows(parent=None):
+    found = []; each = EACH(lambda h, _: found.append(h) or True)
+    u.EnumChildWindows(parent, each, 0) if parent else u.EnumWindows(each, 0)
+    return found if parent else [h for h in found if u.IsWindowVisible(h)]
+
+
+def wait(what, get, limit=30):
+    end = time.time() + limit
+    while time.time() < end:
+        got = get()
+        if got: return got
+        time.sleep(.05)
+    raise TimeoutError(f"{what}: nothing after {limit} s")
+
+
+def in_front():
+    h = u.GetForegroundWindow(); return h and (h, label(h, u.GetClassNameW), label(h)[:60], Path(exe_of(h)).name)
+
+
+# --- the clipboard, looked at from outside --------------------------------------------------------------------
+KINDS = {1: "TEXT", 7: "OEMTEXT", 8: "DIB", 13: "UNICODETEXT", 15: "FILES", 16: "LOCALE", 17: "DIBV5"}
+
+
+def clipboard():
+    """Everything on it: kind -> size and fingerprint. Rounding of memory blocks (zeros at the end) does not count."""
+    wait("clipboard", lambda: u.OpenClipboard(None), 5); found, kind = {}, 0
+    try:
+        while kind := u.EnumClipboardFormats(kind):
+            name = KINDS.get(kind) or label(kind, u.GetClipboardFormatNameW) or str(kind)
+            if kind in (2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E) or name == "ExcludeClipboardContentFromMonitorProcessing": continue
+            h = u.GetClipboardData(kind); p = h and k.GlobalLock(h)
+            if p: data = ctypes.string_at(p, k.GlobalSize(h)).rstrip(b"\0"); k.GlobalUnlock(h); found[name] = f"{len(data)}:{hashlib.sha1(data).hexdigest()[:8]}"
+    finally: u.CloseClipboard()
+    return found
+
+
+def copied(): return ps("Get-Clipboard -Raw")
+
+
+def copy(what):
+    """Put something there the way another program does."""
+    if what == "<picture>":
+        ps("Add-Type -AssemblyName System.Windows.Forms,System.Drawing;$b=New-Object Drawing.Bitmap 320,200;$g=[Drawing.Graphics]::FromImage($b);$g.Clear('Orange');$g.FillEllipse([Drawing.Brushes]::Navy,40,30,200,120);[Windows.Forms.Clipboard]::SetImage($b)")
+    elif what == "<files>": ps(f"Set-Clipboard -Path '{FILES / 'jfk.flac'}','{FILES / 'physicsworks.wav'}'")
+    else: ps("Set-Clipboard -Value '" + what.replace("'", "''") + "'")
+
+
+# --- the other programs ----------------------------------------------------------------------------------------
+class Target:
+    def text(self): raise NotImplementedError
+
+    def middle(self):
+        r = w.RECT(); u.GetWindowRect(self.hwnd, ctypes.byref(r)); return (r.left + r.right) / 2, (r.top + r.bottom) / 2 + 20
+
+    def focus(self):
+        """Bring it to the front and click into it."""
+        u.ShowWindow(self.hwnd, 9)
+        for order in (-1, -2): u.SetWindowPos(self.hwnd, order, 60, 60, 860, 500, 0x0050)     # on top, but not for good
+        u.SetForegroundWindow(self.hwnd); time.sleep(.2); click(*self.middle()); time.sleep(.2); chord("ctrl", "end"); time.sleep(.1)
+        return u.GetForegroundWindow() == self.hwnd
+
+    def clear(self):
+        self.focus(); chord("ctrl", "a"); chord("del"); wait(f"an empty {self.name}", lambda: not self.text(), 3)
+
+
+class Notepad(Target):
+    name = "Notepad"
+
+    def open(self):
+        subprocess.Popen(["notepad.exe"])
+        self.hwnd = wait("Notepad", lambda: next((h for h in windows() if label(h, u.GetClassNameW) == "Notepad"), None)); time.sleep(1.5)
+        self.field = wait("Notepad's text field", lambda: next((h for h in windows(self.hwnd) if label(h, u.GetClassNameW) in ("Edit", "RichEditD2DPT")), None))
+        exe = exe_of(self.hwnd); say(f"Notepad: {exe}, version " + ps(f"(Get-Item '{exe}').VersionInfo.FileVersion") + f", field {label(self.field, u.GetClassNameW)}"); return self
+
+    def text(self):
+        n = ctypes.c_size_t(); u.SendMessageTimeoutW(self.field, 0x0E, 0, None, 2, 1000, ctypes.byref(n)); b = ctypes.create_unicode_buffer(n.value + 2)
+        u.SendMessageTimeoutW(self.field, 0x0D, n.value + 1, ctypes.cast(b, w.LPVOID), 2, 1000, ctypes.byref(n)); return b.value.replace("\r\n", "\n").replace("\r", "\n")
+
+
+class Window(Target):
+    name = "a small Python program"
+
+    def open(self):
+        self.file = OUT / "window.txt"; subprocess.Popen([sys.executable, __file__, "--window", str(self.file)])
+        self.hwnd = wait("the window", lambda: next((h for h in windows() if label(h) == "Second program"), None)); wait("its file", self.file.exists); return self
+
+    def text(self):
+        try: self.last = self.file.read_text(encoding="utf-8")
+        except OSError: pass
+        return self.last
+
+
+PAGE = """<!doctype html><meta charset=utf-8><title>Text field on a web page</title><body style="font:18px sans-serif"><p>A web page with a text field</p>
+<textarea id=t autofocus style="width:96%;height:320px;font:20px sans-serif"></textarea><script>let last=null;setInterval(()=>{if(t.value!==last){last=t.value;fetch('/',{method:'POST',body:last})}},30)</script>"""
+
+
+class Edge(Target):
+    name = "a web page in Edge"; last = None
+
+    def open(self):
+        me = self
+
+        class Page(http.server.BaseHTTPRequestHandler):
+            def do_GET(self): self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.end_headers(); self.wfile.write(PAGE.encode())
+            def do_POST(self): me.last = self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"); self.send_response(204); self.end_headers()
+            def log_message(self, *a): pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page); threading.Thread(target=server.serve_forever, daemon=True).start()
+        edge = next(p for p in (Path(os.environ[v]) / "Microsoft/Edge/Application/msedge.exe" for v in ("ProgramFiles(x86)", "ProgramFiles")) if p.exists())
+        subprocess.Popen([str(edge), "--no-first-run", "--no-default-browser-check", "--disable-sync", f"--user-data-dir={OUT.parent / 'edge-profile'}", f"--app=http://127.0.0.1:{server.server_port}/"])
+        self.hwnd = wait("Edge", lambda: next((h for h in windows() if "Text field on a web page" in label(h) and label(h, u.GetClassNameW).startswith("Chrome_WidgetWin")), None), 60)
+        wait("the page", lambda: self.last is not None, 30); time.sleep(2); return self
+
+    def text(self): return self.last or ""
+
+
+class Watch(threading.Thread):
+    """Looks 30 times a second at what is in front and what the text field holds, and remembers every change."""
+    target = None
+
+    def __init__(self): super().__init__(daemon=True); self.seen = []
+
+    def run(self):
+        last = {}
+        while True:
+            try:
+                t = self.target; now = {"front": in_front(), "clipboard": u.GetClipboardSequenceNumber()}
+                if t: now["text"] = (t.name, t.text())
+                for what, value in now.items():
+                    if value and last.get(what) != value: self.seen.append((time.time(), what, value)); last[what] = value
+            except Exception as e: say(f"(watching: {type(e).__name__}: {e})"); time.sleep(.5)
+            time.sleep(.03)
+
+    def since(self, start, what): return [(t, v) for t, kind, v in list(self.seen) if t >= start and kind == what]
+
+
+watch = Watch(); watch.start()
+
+
+# --- the app ----------------------------------------------------------------------------------------------------
+class App:
+    def start(self, name, limit=300):
+        """From its entry in the Start menu, like a person."""
+        before = LOG.stat().st_size if LOG.exists() else 0; t = time.time(); os.startfile(next(x for x in MENU.rglob("Rekounts*.lnk") if "ninstall" not in x.name))
+        def pid(): return re.findall(r'"Rekounts\.exe","(\d+)"', subprocess.run(["tasklist", "/fi", "imagename eq Rekounts.exe", "/fo", "csv", "/nh"], capture_output=True, text=True, errors="replace").stdout)
+        self.pid = int(wait("the app's process", pid, 30)[0]); self.handle = k.OpenProcess(0x101000, False, self.pid)
+        while time.time() - t < limit and self.running() and "Rekounts started" not in self.log(before): time.sleep(.3)
+        check(f"{name}: the app starts", self.running() and "Rekounts started" in self.log(before), f"{time.time() - t:.0f} s with the download of the speech model"); time.sleep(4); shot(f"{name} started")
+        for line in self.log(before).splitlines():
+            if not re.search(r"download \d+%", line): say("   log: " + line[:220])
+        return self.log(before)
+
+    def running(self): return k.WaitForSingleObject(self.handle, 0) == 258
+
+    def end(self): c = w.DWORD(); k.GetExitCodeProcess(self.handle, ctypes.byref(c)); return hex(c.value)
+
+    def stop(self): subprocess.run(["taskkill", "/f", "/pid", str(self.pid)], capture_output=True); time.sleep(2)
+
+    def log(self, start): return LOG.read_bytes()[start:].decode("utf-8", "replace") if LOG.exists() else ""
+
+
+def history():
+    db = DATA / "history.db"
+    if not db.exists(): return []
+    c = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+    try: return c.execute("select cleaned_text, inserted, round(duration_s, 1) from entries order by id").fetchall()
+    finally: c.close()
+
+
+# --- speech ------------------------------------------------------------------------------------------------------
+JFK = "And so my fellow Americans ask not what your country can do for you ask what you can do for your country"
+PHYSICS = "Now I want to return to the conservation of mechanical energy. I have here a pendulum. I have an object that weighs 15 kilograms"
+NUMBER = "0917 123 4567"
+SECOND = "This is the second message. It has to arrive after the first one."
+TAP = .08
+
+
+def prepare():
+    import numpy as np, soundfile as sf
+    a, r = sf.read(FILES / "jfk.flac", dtype="float32", always_2d=True); sf.write(FILES / "jfk.wav", a.mean(axis=1), r, subtype="PCM_16")
+    a, r = sf.read(FILES / "physicsworks.wav", dtype="float32", always_2d=True); sf.write(FILES / "physics.wav", a[int(.4 * r):int(9.9 * r)].mean(axis=1), r, subtype="PCM_16")
+    lines = {"number": "zero nine one seven. one two three. four five six seven.", "second": SECOND}
+    say("Windows' own voices: " + ps("Add-Type -AssemblyName System.Speech;$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;($s.GetInstalledVoices()|%{$_.VoiceInfo.Name}) -join ', ';" +
+        "".join(f"$s.SetOutputToWaveFile('{FILES / n}.wav');$s.Speak('{t}');" for n, t in lines.items()) + "$s.Dispose()"))
+
+
+def spoken(clip): f = FILES / f"{clip}.wav"; return f.exists() and f.stat().st_size > 20000
+
+
+def length(clip): f = wave.open(str(FILES / f"{clip}.wav")); return f.getnframes() / f.getframerate()
+
+
+def play(clip): winsound.PlaySound(str(FILES / f"{clip}.wav"), winsound.SND_FILENAME | winsound.SND_ASYNC)
+
+
+def microphone():
+    """The part that is only our set-up: does the microphone hear what the loudspeaker plays?"""
+    import numpy as np, sounddevice as sd
+    say("sound devices:\n" + str(sd.query_devices()))
+    play("jfk"); a = sd.rec(int(5 * 16000), samplerate=16000, channels=1, dtype="float32", blocking=True); winsound.PlaySound(None, 0)
+    return check("set-up: the microphone hears the loudspeaker", float(np.sqrt((a ** 2).mean())) > .005, f"{sd.query_devices(kind='input')['name']}, level {float(np.sqrt((a ** 2).mean())):.3f}, peak {float(abs(a).max()):.2f}")
+
+
+def up(*names):
+    for n in names: key(n, False); time.sleep(.04)
+
+
+def hold(clip, downs=("ctrl", "win"), ups=("win", "ctrl"), picture=None, silence=0.8):
+    """Keep the hotkey down while someone talks. A held key repeats, as on a real keyboard."""
+    done = threading.Event(); t = {}
+    def repeat():
+        if not done.wait(.5):
+            while not done.wait(.033): key(downs[-1])
+    try:
+        t["pressed"] = time.time()
+        for n in downs: key(n); time.sleep(.05)
+        r = threading.Thread(target=repeat); r.start()
+        if clip:
+            time.sleep(.6); play(clip); time.sleep(length(clip) * .6)
+            if picture: shot(picture)
+            time.sleep(max(0, t["pressed"] + .7 + length(clip) + .6 - time.time()))
+        else: time.sleep(silence)
+        done.set(); r.join(); up(*ups); t["released"] = time.time()
+    finally:
+        done.set(); time.sleep(.05)
+        for n, code in (("win", 0x5B), ("ctrl", 0x11)):
+            if u.GetAsyncKeyState(code) & 0x8000: key(n, False)
+    return t
+
+
+def tap(): key("ctrl"); key("win"); time.sleep(TAP); up("win", "ctrl")
+
+
+def talk_hands_free(clip, picture=None):
+    """Tap twice, talk with the hands off the keyboard, tap once."""
+    t = {"pressed": time.time()}; tap(); time.sleep(.08); tap(); time.sleep(.6); play(clip); time.sleep(length(clip) * .6)
+    if picture: shot(picture)
+    time.sleep(length(clip) * .4 + .7); tap(); t["released"] = time.time(); return t
+
+
+# --- what is checked ---------------------------------------------------------------------------------------------
+def words(s): return re.findall(r"[a-z0-9]+", s.lower().replace("'", ""))
+
+
+def like(got, want):
+    if not re.search("[A-Za-z]", want): got, want = " ".join(re.findall(r"\d", got)), " ".join(re.findall(r"\d", want))
+    return difflib.SequenceMatcher(None, words(got), words(want), autojunk=False).ratio()
+
+
+def texts(start): return [(t, v[1]) for t, v in watch.since(start, "text") if v[1]]
+
+
+def wait_text(start, count=1, limit=75, quiet=1.5):
+    """Until the field has changed `count` times and stays as it is."""
+    end = time.time() + limit
+    while time.time() < end:
+        got = texts(start)
+        if len(got) >= count and time.time() - got[-1][0] > quiet: break
+        time.sleep(.05)
+    return texts(start)
+
+
+def dictation(name, app, target, clip, want, before="", talk=hold, enough=.9, **how):
+    say(f"----- {name}: into {target.name}, on the clipboard: {before!r}"); watch.target = target; target.clear(); copy(before); had = clipboard()
+    rows, start_log = len(history()), LOG.stat().st_size; check(f"{name}: {target.name} is in front", target.focus()); shot(f"{name} 1 before"); start = time.time()
+    t = talk(clip, picture=f"{name} 2 talking", **how); got = wait_text(t["pressed"]); shot(f"{name} 3 text")
+    text = target.text(); front = {v[1:] for _, v in watch.since(start, "front") if v[0] != target.hwnd}
+    check(f"{name}: the words arrive in {target.name}", like(text, want) >= enough, f"{like(text, want):.0%} the same, {got[0][0] - t['released']:.1f} s after letting go: {text!r}" if got else f"nothing arrived: {text!r}")
+    check(f"{name}: nothing else came to the front", not front, front or "")
+    time.sleep(.6); now = clipboard(); check(f"{name}: the clipboard is as before", now == had, f"{had} -> {now}" if now != had else ", ".join(had))
+    if not before.startswith("<"):
+        chord("ctrl", "v"); time.sleep(.6); check(f"{name}: Ctrl+V pastes what was copied before", target.text() == text + before and copied() == before, repr(target.text()[len(text):]))
+    check(f"{name}: the app is still running", app.running(), "" if app.running() else f"ended with {app.end()}")
+    new = history()[rows:]; check(f"{name}: it is in History", [r[:2] for r in new] == [(text, 1)], new)
+    lines = app.log(start_log).splitlines(); check(f"{name}: no errors in the app's log", not [x for x in lines if " ERROR " in x or "Traceback" in x])
+    for x in lines: say("   log: " + x[:330])
+    stories.append((name, target.name, text)); return text
+
+
+def two_in_a_row(name, app, target, first, want1, second, want2, before="7", talk=hold):
+    say(f"----- {name}: a second dictation while the first text is still being written"); watch.target = target; target.clear(); copy(before); had = clipboard()
+    rows, start_log = len(history()), LOG.stat().st_size; target.focus(); a = hold(first); time.sleep(.25); b = talk(second, picture=f"{name} 2 second one"); got = wait_text(a["pressed"], 2); shot(f"{name} 3 both")
+    text, new = target.text(), history()[rows:]
+    say(f"   first: let go at 0.0 s; second: pressed at {b['pressed'] - a['released']:.1f} s, let go at {b['released'] - a['released']:.1f} s; the field changed at " + ", ".join(f"{t - a['released']:.1f} s" for t, _ in got))
+    check(f"{name}: the second one began before the first text was there", got and b["pressed"] < got[0][0])
+    check(f"{name}: both are in History, in order", len(new) == 2 and like(new[0][0], want1) >= .9 and like(new[1][0], want2) >= .8 and [r[1] for r in new] == [1, 1], new)
+    check(f"{name}: both arrive in {target.name}, in order", len(new) == 2 and text.replace(" ", "") == (new[0][0] + new[1][0]).replace(" ", ""), repr(text))
+    time.sleep(.6); now = clipboard(); check(f"{name}: the clipboard is as before", now == had, f"{had} -> {now}" if now != had else copied()); check(f"{name}: the app is still running", app.running())
+    for x in app.log(start_log).splitlines(): say("   log: " + x[:330])
+    stories.append((name, target.name, text))
+
+
+def start_menu(app, target):
+    """Not a word, in every order the two keys can go down and up. Does Windows open its Start menu?"""
+    watch.target = target; target.clear(); rows = len(history())
+    for downs in (("ctrl", "win"), ("win", "ctrl")):
+        for ups in (("ctrl", "win"), ("win", "ctrl")):
+            target.focus(); start = time.time(); hold(None, downs, ups); time.sleep(1.5); front = [v[1:] for _, v in watch.since(start, "front") if v[0] != target.hwnd]
+            what = f"down {'+'.join(downs)}, up {'+'.join(ups)}"
+            if not check(f"silent hold, {what}: no Start menu", not front, front or ""): shot(f"start menu {what}"); chord("esc"); time.sleep(.5)
+    time.sleep(2); check("silent holds write nothing", target.text() == "" and len(history()) == rows, repr(target.text())); check("silent holds: the app is still running", app.running())
+
+
+def step(run, *args, **how):
+    try: return run(*args, **how)
+    except Exception as e: check(f"{getattr(run, '__name__', run)} {args[0] if args and isinstance(args[0], str) else ''} ran to its end", False, f"{type(e).__name__}: {e}"); traceback.print_exc(); shot(f"error {len(checks)}")
+
+
+def main():
+    say(ps("$o=Get-CimInstance Win32_OperatingSystem;$c=Get-CimInstance Win32_Processor;\"$($o.Caption) build $($o.BuildNumber), $($c.Name), $($c.NumberOfLogicalProcessors) threads\""))
+    say("microphone allowed: " + ps("foreach($h in 'HKLM','HKCU'){foreach($s in '','\\NonPackaged'){$p=\"${h}:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone$s\";\"$h$s=\"+(Get-ItemProperty $p -ErrorAction SilentlyContinue).Value+';'}}").replace("\n", " "))
+    for h in windows():
+        if label(h, u.GetClassNameW) in ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"): u.ShowWindow(h, 6)      # the runner's own window
+    prepare(); step(microphone)
+    setup = FILES / "Rekounts-Setup.exe"; want = dict(reversed(x.split()) for x in (FILES / "SHA256SUMS.txt").read_text().splitlines())[setup.name]; have = hashlib.sha256(setup.read_bytes()).hexdigest()
+    check("this is the installer of the release", have == want, have[:16])
+    t = time.time(); code = subprocess.run([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=300).returncode; check("installs", code == 0, f"exit {code}, {time.time() - t:.0f} s")
+    app = App(); app.start("standard model"); notepad, window, edge = step(Notepad().open), step(Window().open), step(Edge().open); shot("programs")
+    if notepad: step(dictation, "1 Notepad", app, notepad, "jfk", JFK, "Old text: keep me! Ñandú 50%")
+    if window: step(dictation, "2 phone number copied", app, window, "physics", PHYSICS, "09171234567", ups=("ctrl", "win"), enough=.75)
+    if edge: step(dictation, "3 web page, picture copied", app, edge, "jfk", JFK, "<picture>", downs=("win", "ctrl"))
+    if notepad: step(two_in_a_row, "4 two in a row", app, notepad, "jfk", JFK, "physics", PHYSICS)
+    if notepad: step(start_menu, app, notepad)
+    if window and spoken("number"): step(dictation, "5 a number is dictated", app, window, "number", NUMBER, "5")
+    if window: step(dictation, "6 hands-free, files copied", app, window, "jfk", JFK, "<files>", talk=talk_hands_free)
+    app.stop(); cfg = DATA / "config.json"; c = json.loads(cfg.read_text(encoding="utf-8")); c.update(model="cohere-nano", language="en"); cfg.write_text(json.dumps(c, indent=2), encoding="utf-8")
+    log = app.start("Nano"); check("Nano is the model in use", (DATA / "models/cohere-nano/encoder-model.int8.onnx").is_file() and "falling back" not in log and "using installed" not in log)
+    if notepad: step(dictation, "7 Nano, Notepad", app, notepad, "jfk", JFK, "Copied before Nano")
+    if window: step(dictation, "8 Nano, phone number copied", app, window, "physics", PHYSICS, "09171234567", enough=.75)
+    if notepad: step(two_in_a_row, "9 Nano, two in a row", app, notepad, "jfk", JFK, *(("second", SECOND) if spoken("second") else ("physics", PHYSICS)))
+    if edge: step(dictation, "10 Nano, web page", app, edge, "physics", PHYSICS, "Copied before the web page", enough=.75)
+    app.stop()
+
+
+try: main()
+except Exception as e: check("the test itself ran to its end", False, f"{type(e).__name__}: {e}"); traceback.print_exc()
+finally:
+    for f in (LOG, DATA / "history.db"):
+        if f.exists(): (OUT / f.name).write_bytes(f.read_bytes())
+    bad = [c for c in checks if not c[0]]; say(f"RESULT: {len(checks) - len(bad)} of {len(checks)} checks passed" + "".join(f"\n        FAIL {what}  [{detail[:300]}]" for _, what, detail in bad))
+    (OUT / "results.json").write_text(json.dumps({"checks": checks, "texts": stories}, indent=1, ensure_ascii=False), encoding="utf-8")
+    cell = lambda s: s.replace("|", "\\|").replace("\n", " ")[:400]
+    with open(os.environ.get("GITHUB_STEP_SUMMARY", OUT / "summary.md"), "a", encoding="utf-8") as f:
+        f.write(f"## {len(checks) - len(bad)} of {len(checks)} checks passed\n\n### What arrived in the other program\n\n| dictation | where | text |\n|---|---|---|\n" + "".join(f"| {cell(a)} | {cell(b)} | {cell(c)} |\n" for a, b, c in stories))
+        f.write("\n### Every check\n\n| | check | detail |\n|---|---|---|\n" + "".join(f"| {'✅' if ok else '❌'} | {cell(a)} | {cell(b)} |\n" for ok, a, b in checks))
+    sys.stdout.flush(); os._exit(bool(bad))
