@@ -1,6 +1,6 @@
 # Install the free Mac preview
 
-Download from the [0.5.2 Mac preview release](https://github.com/rekreatedigital/rekounts/releases/tag/v0.5.2-mac-preview.1).
+Download from the [0.5.3 Mac preview release](https://github.com/rekreatedigital/rekounts/releases/tag/v0.5.3-mac-preview.1).
 This preview is for testing on a real Mac before a supported Mac release.
 It is not Developer ID signed or notarized by Apple. You do not need an Apple
 Developer membership or payment to try it.
@@ -31,10 +31,12 @@ desktop app; it is not an iPhone or iPad app.
 4. Wait for the first speech-model download (about 486 MB). The interface can
    take several minutes to appear. Later launches reuse that model.
 5. In Rekounts' Permissions window, choose **Allow…** for **Microphone** and
-   **Accessibility**, and switch Rekounts on where macOS asks for it. Then choose
-   it for **Input Monitoring** too. macOS does not always ask about that one; if
-   nothing happens, carry on. If it offers to quit and reopen Rekounts, choose
-   **Later**. You can reopen Permissions from the menu-bar icon.
+   **Accessibility**, and switch Rekounts on where macOS asks for it. If macOS asks
+   about keystrokes instead of Accessibility, allow that, then choose **Allow…** for
+   Accessibility once more. Choose it for **Input Monitoring** too. macOS does not
+   always ask about that one; if nothing happens, carry on. If it offers to quit and
+   reopen Rekounts, choose **Later**. You can reopen Permissions from the menu-bar
+   icon.
 6. Quit and reopen Rekounts. If the hotkey does nothing then, choose **Open
    Settings** next to Input Monitoring and switch Rekounts on there.
 
@@ -55,7 +57,7 @@ For example: `M2 / macOS 15.7 / TextEdit passed / browser paste failed`.
 Avoid including private dictation. A fuller checklist is in
 [MACOS-TESTING.md](../MACOS-TESTING.md).
 
-The current app reports version **0.5.2**, published as `v0.5.2-mac-preview.1`.
+The current app reports version **0.5.3**, published as `v0.5.3-mac-preview.1`.
 It is built from the same code as the Windows release of that version and has the
 optional Nano model for English (Settings → Speech model), which is also the
 faster one on a Mac ([measured](accuracy.md)). Tell us how it does with your

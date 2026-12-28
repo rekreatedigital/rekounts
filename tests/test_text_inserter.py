@@ -16,6 +16,7 @@ from rekounts.text_inserter import (
     InsertResult,
     TextInserter,
     _KEYSTROKE_SAFE_CHARS,
+    _NotReady,
     _NullBackend,
     _WaitBudget,
 )
@@ -94,6 +95,13 @@ class FakeBackend:
         if self.fail_set_text:
             raise RuntimeError("clipboard busy")
         self.set_text = text
+
+    def borrow_clipboard(self, text, ready):
+        saved = self.backup_clipboard()
+        if not ready():
+            raise _NotReady
+        self.set_clipboard_text(text)
+        return saved
 
     # input
     def send_paste(self):
@@ -215,6 +223,14 @@ def test_a_failed_restore_does_not_mask_the_paste_failure():
 
     assert ins.insert("new text") == InsertResult.TYPED
     assert be.calls == ["backup", "set_text", "paste", "restore", "type"]
+
+
+def test_keys_that_keep_going_down_cannot_hold_the_words_up_for_good():
+    # What happens to the clipboard over time is in test_borrowed_clipboard.py.
+    ins, be = make(modifier_sequence=[False, True] * 5)    # up, then down once more
+    assert ins.insert("hello") == InsertResult.TYPED
+    assert be.typed == ["hello"]
+    assert "set_text" not in be.calls
 
 
 def _raising(be, label, exc):

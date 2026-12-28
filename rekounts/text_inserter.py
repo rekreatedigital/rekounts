@@ -24,6 +24,14 @@ Robustness measures (each maps to an audited failure mode):
   * Restore only happens if the clipboard still holds OUR text (checked via
     GetClipboardSequenceNumber), so we never clobber something the user copied
     between paste and restore.
+  * What was copied is saved, and our text put there, in one opening of the
+    clipboard, and the keys and the window are checked inside it. While another
+    program keeps us waiting, nothing of ours is there for the user to paste.
+  * Our text stays on the clipboard for up to a second after insert() has
+    returned, because a busy program reads it late: when it was 0.2 s, one got
+    what had been copied before instead of the words. It goes earlier when the
+    user reaches for a modifier key or the right mouse button, since what they
+    want to paste is their own copy.
   * Before synthesizing Ctrl+V we wait (bounded) for the user to release any
     physical modifier keys, so a held push-to-talk chord (e.g. Ctrl+Win) can't
     turn Ctrl+V into Ctrl+Win+V (the clipboard-history popup).
@@ -174,6 +182,7 @@ net either way. See the PR for the full rationale.
 
 import logging
 import sys
+import threading
 import time
 from enum import Enum
 
@@ -332,7 +341,33 @@ _NO_TARGET_CLASSES = {
 # ---------------------------------------------------------------------------
 # Backends
 # ---------------------------------------------------------------------------
-class _NullBackend:
+class _NotReady(Exception):
+    """A key went down or something else changed. Nothing was touched; look again."""
+
+
+class _Backend:
+    """What works the same way wherever a clipboard cannot be kept to oneself."""
+
+    def borrow_clipboard(self, text, ready):
+        """Put ``text`` on the clipboard; return what was there before.
+
+        ``ready()`` is asked at the last moment, because saving can take a while.
+        If it says no, or if something new was copied meanwhile, nothing is
+        touched (:class:`_NotReady`).
+        """
+        seen = self.clipboard_sequence()
+        saved = self.backup_clipboard()
+        if not ready() or self.clipboard_sequence() != seen:
+            raise _NotReady
+        try:
+            self.set_clipboard_text(text)
+        except Exception:
+            self.restore_clipboard(saved)
+            raise
+        return saved
+
+
+class _NullBackend(_Backend):
     """Fallback backend for non-Windows or when the Win32 layer is unavailable.
 
     Preserves the app's original best-effort behavior (pyperclip + pynput) so the
@@ -367,6 +402,9 @@ class _NullBackend:
 
     # --- modifiers ---
     def modifiers_down(self):
+        return False
+
+    def right_button_down(self):
         return False
 
     # --- clipboard ---
@@ -426,7 +464,7 @@ _KVK_MODIFIERS = (
 _MAC_UNICODE_CHUNK = 20
 
 
-class _MacBackend:
+class _MacBackend(_Backend):
     """macOS backend built on Quartz (CoreGraphics events) + AppKit (NSPasteboard).
 
     Requires the pyobjc Quartz/Cocoa frameworks (already pulled in by pynput's
@@ -464,6 +502,11 @@ class _MacBackend:
         self._pasteboard = appkit.NSPasteboard.generalPasteboard()
         self._accessibility = accessibility
 
+    # Our Cmd+V leaves macOS believing that Command is held, until somebody touches a
+    # modifier key. So the paste notes how often that had happened, and whether one
+    # was down. For all backends together: saving the settings builds a new one.
+    _at_paste = None
+
     # -- window / focus -----------------------------------------------------
     def foreground_window(self):
         try:
@@ -489,13 +532,36 @@ class _MacBackend:
         return (self._accessibility or _probe_accessibility)()
 
     # -- modifiers ----------------------------------------------------------
+    def _modifier_events(self):
+        """How often a modifier key went down or up so far, or None if unknown."""
+        try:
+            return int(self._q.CGEventSourceCounterForEventType(
+                self._q.kCGEventSourceStateHIDSystemState,
+                self._q.kCGEventFlagsChanged))
+        except Exception:
+            return None
+
     def modifiers_down(self):
+        noted = _MacBackend._at_paste
+        if noted is not None:
+            events, down = noted
+            if events is not None and events == self._modifier_events():
+                return down
+            _MacBackend._at_paste = None
         try:
             state = self._q.kCGEventSourceStateHIDSystemState
             for code in _KVK_MODIFIERS:
                 if self._q.CGEventSourceKeyState(state, code):
                     return True
             return False
+        except Exception:
+            return False
+
+    def right_button_down(self):
+        try:
+            return bool(self._q.CGEventSourceButtonState(
+                self._q.kCGEventSourceStateHIDSystemState,
+                self._q.kCGMouseButtonRight))
         except Exception:
             return False
 
@@ -561,9 +627,11 @@ class _MacBackend:
         down = q.CGEventCreateKeyboardEvent(None, _KVK_ANSI_V, True)
         up = q.CGEventCreateKeyboardEvent(None, _KVK_ANSI_V, False)
         # The Command flag rides on the V events themselves, so there is no
-        # separate synthetic modifier press that could be left stuck down.
+        # separate synthetic modifier press that could be left stuck down. macOS
+        # goes on reporting one all the same; see _at_paste.
         q.CGEventSetFlags(down, q.kCGEventFlagMaskCommand)
         q.CGEventSetFlags(up, q.kCGEventFlagMaskCommand)
+        _MacBackend._at_paste = self._modifier_events(), self.modifiers_down()
         self._post(down)
         self._post(up)
 
@@ -694,6 +762,13 @@ _WIN_ATOMIC_CHUNK_CHARS = 48
 # right tool for the held-modifier/focus-change defect and the wrong one for
 # this. Use real Notepad; docs/manual-smoke-test.md has the procedure.
 _KEYSTROKE_SAFE_CHARS = 0
+
+# Seconds our text stays on the clipboard at least, whatever the user does.
+_LEAST_LOAN = 0.2
+
+# How often a paste starts over because a key went down, or another window came
+# up, while another program was holding the clipboard. Then the words are typed.
+_ROUNDS = 5
 
 
 class _Win32Backend:
@@ -925,6 +1000,16 @@ class _Win32Backend:
         except Exception:
             return False
 
+    def right_button_down(self):
+        """The button that opens the menu with "Paste" in it."""
+        try:
+            # Windows answers for the button on the right hand side, which is the
+            # other one for somebody who has swapped them (SM_SWAPBUTTON).
+            button = 0x01 if self._user32.GetSystemMetrics(23) else 0x02
+            return bool(self._user32.GetAsyncKeyState(button) & 0x8000)
+        except Exception:
+            return False
+
     # -- clipboard ----------------------------------------------------------
     def clipboard_sequence(self):
         try:
@@ -932,40 +1017,74 @@ class _Win32Backend:
         except Exception:
             return None
 
-    def _open_clipboard(self, retries=6):
-        """OpenClipboard, retrying briefly — another app may hold it momentarily."""
+    def _open_clipboard(self, patience=1.0):
+        """OpenClipboard, waiting a moment if another app is holding it.
+
+        It used to be 60 ms. A program that held it for a tenth of a second cost
+        the user what they had copied: the dictation stayed there instead.
+        """
         if self._clip is None:
             return False
-        for _ in range(retries):
+        deadline = time.monotonic() + patience
+        while True:
             try:
                 self._clip.OpenClipboard()
                 return True
             except Exception:
+                if time.monotonic() >= deadline:
+                    return False
                 time.sleep(0.01)
-        return False
+
+    def borrow_clipboard(self, text, ready):
+        """Put ``text`` on the clipboard; return what was there before.
+
+        All in one opening: a program that got in between saving and filling had
+        its copy overwritten, and the older one was given back. ``ready()`` is
+        asked when nobody can keep us waiting any more, because the user carries on
+        meanwhile. If it says no, nothing is touched (:class:`_NotReady`).
+        """
+        if self._clip is None:
+            raise RuntimeError("win32clipboard unavailable")
+        if not self._open_clipboard():
+            # Pasting without a backup could cost what was copied. Typing cannot.
+            raise RuntimeError("another program is holding the clipboard")
+        try:
+            saved = self._read_all()
+            if not ready():
+                raise _NotReady
+            try:
+                self._write_text(text)
+            except Exception:
+                self._write_all(saved)
+                raise
+            return saved
+        finally:
+            self._clip.CloseClipboard()
 
     def backup_clipboard(self):
         if self._clip is None:
             return None
         if not self._open_clipboard():
-            return None
-        data = {}
+            raise RuntimeError("another program is holding the clipboard")
         try:
-            fmt = 0
-            while True:
-                fmt = self._clip.EnumClipboardFormats(fmt)
-                if not fmt:
-                    break
-                if fmt in _SKIP_CLIPBOARD_FORMATS:
-                    continue
-                try:
-                    data[fmt] = self._clip.GetGlobalMemory(
-                        self._clip.GetClipboardDataHandle(fmt))
-                except Exception:
-                    pass  # some formats can't be read by value; skip them
+            return self._read_all()
         finally:
             self._clip.CloseClipboard()
-        return data
+
+    def _read_all(self):
+        """Everything on the (open) clipboard that can be read by value."""
+        data, fmt = {}, 0
+        while True:
+            fmt = self._clip.EnumClipboardFormats(fmt)
+            if not fmt:
+                return data
+            if fmt in _SKIP_CLIPBOARD_FORMATS:
+                continue
+            try:
+                data[fmt] = self._clip.GetGlobalMemory(
+                    self._clip.GetClipboardDataHandle(fmt))
+            except Exception:
+                pass  # some formats can't be read by value; skip them
 
     def _put(self, fmt, data):
         """Put one kind of data on the (open) clipboard, byte for byte.
@@ -999,19 +1118,30 @@ class _Win32Backend:
     def restore_clipboard(self, snapshot):
         if snapshot is None or self._clip is None:
             return
-        if not self._open_clipboard():
+        ours = self.clipboard_sequence()
+        # More patient than when borrowing: several programs may hold it one after
+        # the other, and giving up here would cost what was copied.
+        if not self._open_clipboard(patience=5.0):
+            log.warning("could not put back what was copied before the dictation: "
+                        "another program is holding the clipboard")
             return
         try:
-            self._clip.EmptyClipboard()
-            for fmt, val in snapshot.items():
-                try:
-                    self._put(fmt, val)
-                except Exception:
-                    pass  # best-effort per format
-            if snapshot:
-                self._keep_out_of_history()     # it is in there already
+            if self.clipboard_sequence() != ours:
+                log.info("something new was copied while we waited; it stays")
+                return
+            self._write_all(snapshot)
         finally:
             self._clip.CloseClipboard()
+
+    def _write_all(self, snapshot):
+        self._clip.EmptyClipboard()
+        for fmt, val in snapshot.items():
+            try:
+                self._put(fmt, val)
+            except Exception:
+                pass  # best-effort per format
+        if snapshot:
+            self._keep_out_of_history()     # it is in there already
 
     def set_clipboard_text(self, text):
         if self._clip is None:
@@ -1019,11 +1149,14 @@ class _Win32Backend:
         if not self._open_clipboard():
             raise RuntimeError("could not open clipboard")
         try:
-            self._clip.EmptyClipboard()
-            self._put(CF_UNICODETEXT, (text + "\0").encode("utf-16-le", "surrogatepass"))
-            self._keep_out_of_history()
+            self._write_text(text)
         finally:
             self._clip.CloseClipboard()
+
+    def _write_text(self, text):
+        self._clip.EmptyClipboard()
+        self._put(CF_UNICODETEXT, (text + "\0").encode("utf-16-le", "surrogatepass"))
+        self._keep_out_of_history()
 
     # -- input synthesis ----------------------------------------------------
     def send_paste(self):
@@ -1165,10 +1298,13 @@ class TextInserter:
         in WinUI/XAML apps at any length (see the module docstring) — and is
         reached only by setting ``insertion_mode`` in config.json.
     restore_delay:
-        Seconds to wait after Ctrl+V before restoring the clipboard. Raise this for
-        heavy apps that consume the clipboard slowly. Restore is additionally
-        gated on the clipboard sequence number so a slow paste never causes us to
-        clobber newer content the user copied in the meantime.
+        Longest time in seconds that our text stays on the clipboard after
+        Ctrl+V, for programs that read it late. What was there goes back earlier,
+        though not before 0.2 s, when the user presses a modifier key or the
+        right mouse button. A thread does that after :meth:`insert` has returned;
+        with 0 it goes back at once, within :meth:`insert`. Restore is
+        additionally gated on the clipboard sequence number so we never clobber
+        newer content the user copied in the meantime.
     key_delay:
         Inter-key delay (seconds) for the keystroke path, routing it through
         :meth:`_type_paced`. Some apps drop very fast synthesized input; a
@@ -1202,7 +1338,11 @@ class TextInserter:
         that, so the text waits for as long as it takes.
     """
 
-    def __init__(self, mode="paste", restore_delay=0.2, *, key_delay=0.0,
+    # What was copied before our last text is not back on the clipboard yet. For
+    # all inserters together: saving the settings builds a new one.
+    _on_loan = False
+
+    def __init__(self, mode="paste", restore_delay=1.0, *, key_delay=0.0,
                  modifier_timeout=2.0, on_notice=None, backend=None,
                  long_text_via_paste=True, still_dictating=None):
         self.mode = mode
@@ -1243,6 +1383,10 @@ class TextInserter:
         wrap this object (the scratchpad router delegates with a bare
         ``insert(text)``), and a required keyword here would break them.
 
+        The text before this one may still be on the clipboard (see
+        ``restore_delay``). That has to be over first, or it would be saved as
+        what the user had copied.
+
         KNOWN TENSION, left as it was on purpose (2026-07-28). The default paste
         path below falls back to typing when the clipboard itself raises — a
         locked clipboard, a refused SendInput. That fallback predates the
@@ -1257,13 +1401,14 @@ class TextInserter:
         returning FAILED and pointing at History — is more honest in Notepad
         and worse everywhere else. Deciding that is a product call about the
         default delivery path, not a bug fix, so it is written down here rather
-        than made quietly. The path is rare: backup/restore already swallow
-        their own errors, so only set_clipboard_text or send_paste can trigger
-        it.
+        than made quietly. The path is rare: it takes a clipboard that another
+        program holds for a whole second, keys or windows that change again and
+        again while one does, or a send_paste that is refused.
         """
         if not text:
             return InsertResult.SKIPPED
 
+        self.finish()
         expected = target if target is not None else self.backend.foreground_window()
 
         if self.mode == "keystroke":
@@ -1279,6 +1424,17 @@ class TextInserter:
                     log.error("keystroke fallback also failed: %s", e2)
                     result = InsertResult.FAILED
         return self._notify(result)
+
+    def finish(self, limit=6.5):
+        """Wait until what was copied before the last text is back.
+
+        That takes a second at most, or 6 if other programs are holding the
+        clipboard. Also needed before the app ends, which would take the thread
+        that gives it back along.
+        """
+        give_up = time.monotonic() + limit
+        while TextInserter._on_loan and time.monotonic() < give_up:
+            time.sleep(0.01)
 
     # -- internals ----------------------------------------------------------
     def _wait_for_modifiers(self, budget=None):
@@ -1314,7 +1470,8 @@ class TextInserter:
         return released
 
     def _guard(self, expected):
-        """Return an InsertResult to abort with, or None to proceed.
+        """Return ``(abort, released)``: an InsertResult to abort with, or None to
+        proceed, and whether the modifier keys came up.
 
         Runs the modifier-release wait first (focus can change during it), then
         re-reads the foreground window and checks the no-target / focus-change /
@@ -1322,8 +1479,12 @@ class TextInserter:
         """
         permission = getattr(self.backend, "insertion_permission", None)
         if permission is not None and permission() is False:
-            return InsertResult.PERMISSION_DENIED
-        self._wait_for_modifiers()
+            return InsertResult.PERMISSION_DENIED, True
+        released = self._wait_for_modifiers()
+        return self._refusal(expected), released
+
+    def _refusal(self, expected):
+        """Why the window in front must not get the text, or None if it may."""
         hwnd = self.backend.foreground_window()
         if self.backend.is_no_target(hwnd):
             return InsertResult.NO_TARGET
@@ -1333,6 +1494,18 @@ class TextInserter:
         if self.backend.is_blocked(hwnd):
             return InsertResult.BLOCKED
         return None
+
+    def _still_ready(self, expected, released):
+        """Is everything as _guard left it? Asked while we have the clipboard.
+
+        A key that _guard waited for in vain does not count. A finger resting on
+        Shift, or a Win key that Windows wrongly believes is held, must not keep
+        the words back. Unless the user is talking again: that is the hotkey.
+        """
+        if ((released or self.still_dictating())
+                and self.backend.modifiers_down()):
+            return False
+        return self._refusal(expected) is None
 
     def _do_keystroke(self, text, expected):
         """Keystroke mode, but not at the cost of delivering a broken message.
@@ -1373,37 +1546,75 @@ class TextInserter:
         and ``long_text_via_paste=False`` are the honest answers for apps that
         refuse Ctrl+V.
         """
-        abort = self._guard(expected)
-        if abort is not None:
-            return abort
         b = self.backend
-        snapshot = b.backup_clipboard()
+        for _ in range(_ROUNDS):
+            # All the waiting for keys happens here, with nothing of ours on the
+            # clipboard: the user may be holding Ctrl to paste their own copy.
+            abort, released = self._guard(expected)
+            if abort is not None:
+                return abort
+            try:
+                saved = b.borrow_clipboard(
+                    text, lambda: self._still_ready(expected, released))
+                break
+            except _NotReady:
+                log.info("something changed just before the paste; looking again")
+        else:
+            raise RuntimeError("keys or windows kept changing")
+        # We borrow the clipboard; we give it back. Also when send_paste raises
+        # (SendInput can, e.g. UIPI or a stuck low-level hook): the caller falls
+        # back to typing, and nobody would ever notice that the user's clipboard
+        # was left holding their transcript.
         seq_ours = None
-        # Everything after the borrow runs under finally: if send_paste raises
-        # (SendInput can, e.g. UIPI or a stuck low-level hook) the caller falls
-        # back to typing and nobody would ever notice that the user's clipboard
-        # was left holding their transcript. We borrow it; we give it back.
         try:
-            b.set_clipboard_text(text)
             seq_ours = b.clipboard_sequence()
             b.send_paste()
-            time.sleep(self.restore_delay)
+        except Exception:
+            self._give_back(saved, seq_ours)
+            raise
+        if self.restore_delay <= 0:
+            self._give_back(saved, seq_ours)
             return InsertResult.PASTED
+        TextInserter._on_loan = True
+        try:
+            threading.Thread(target=self._give_back_later, args=(saved, seq_ours),
+                             daemon=True).start()
+        except RuntimeError:        # no thread to be had: then the caller waits
+            self._give_back_later(saved, seq_ours)
+        return InsertResult.PASTED
+
+    def _give_back_later(self, saved, seq_ours):
+        """Leave our text to a program that reads it late, then give back what was
+        there: after ``restore_delay``, or as soon as the user may be about to
+        paste that themselves, with the keyboard or from the right-click menu."""
+        b, sent, clicked = self.backend, time.monotonic(), False
+        try:
+            while (waited := time.monotonic() - sent) < self.restore_delay:
+                # The menu stays open after the click. A key is another matter: right
+                # after the paste, our own Ctrl may still read as down.
+                clicked = clicked or b.right_button_down()
+                if waited >= _LEAST_LOAN and (clicked or b.modifiers_down()):
+                    break
+                time.sleep(0.01)
         finally:
-            # Guarded in turn: a failure to give the clipboard back must not
-            # replace the exception that got us here, which is the one the
-            # caller needs in order to fall back to typing.
-            try:
-                # Only restore if the clipboard still holds our text. If the
-                # sequence number advanced, something else wrote the clipboard
-                # after us and restoring the old backup would clobber it.
-                seq_now = b.clipboard_sequence()
-                if seq_ours is None or seq_now is None or seq_now == seq_ours:
-                    b.restore_clipboard(snapshot)
-                else:
-                    log.info("clipboard changed after paste; skipping restore to avoid clobber")
-            except Exception:
-                log.exception("restoring the borrowed clipboard failed")
+            self._give_back(saved, seq_ours)
+            TextInserter._on_loan = False
+
+    def _give_back(self, saved, seq_ours):
+        # Guarded: a failure to give the clipboard back must not replace the
+        # exception that got us here, which is the one the caller needs in order
+        # to fall back to typing.
+        try:
+            # Only restore if the clipboard still holds our text. If the
+            # sequence number advanced, something else wrote the clipboard
+            # after us and restoring the old backup would clobber it.
+            seq_now = self.backend.clipboard_sequence()
+            if seq_ours is None or seq_now is None or seq_now == seq_ours:
+                self.backend.restore_clipboard(saved)
+            else:
+                log.info("clipboard changed after paste; skipping restore to avoid clobber")
+        except Exception:
+            log.exception("restoring the borrowed clipboard failed")
 
     def _ready_for_next_chunk(self, expected, budget=None):
         """Gate between two SendInput calls: safe to commit more text?
@@ -1439,7 +1650,7 @@ class TextInserter:
         return True, None
 
     def _do_type(self, text, expected):
-        abort = self._guard(expected)
+        abort, _ = self._guard(expected)
         if abort is not None:
             return abort
         # ONE pool of waiting time for the whole delivery. Backends chunk (48

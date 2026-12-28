@@ -51,8 +51,8 @@ width), `preroll_seconds`, and the two insertion keys below —
 ### How your text gets inserted
 
 Rekounts puts your dictation on the clipboard, presses `Ctrl+V`, and puts your
-old clipboard contents straight back. That is the only way Settings offers, and
-it is the right one for effectively every app.
+old clipboard contents back within about a second. That is the only way Settings
+offers, and it is the right one for effectively every app.
 
 Settings used to offer **Type keystrokes** as an alternative, which typed the
 characters out one at a time instead of touching the clipboard. It is gone,

@@ -47,17 +47,20 @@ def test_wav_content_matches_render_wav():
         assert f.read() == sounds.render_wav(START_CUE)
 
 
-def test_runner_failure_disables_sounds_not_the_app():
-    """A broken afplay must follow the existing one-failure-goes-quiet rule."""
+def test_runner_failure_never_reaches_the_app():
+    """No loudspeaker: silence, and the next cue simply tries again."""
+    tried = []
+
     def boom(path):
+        tried.append(path)
         raise RuntimeError("afplay exploded")
 
     backend = AfplayBackend(runner=boom, which=lambda name: "/usr/bin/afplay")
     s = Sounds(enabled_provider=lambda: True, backend=backend,
                spawn=lambda fn: fn())    # synchronous for the test
     s.start_cue()                        # must not raise
-    assert s._available is False
-    s.stop_cue()                         # silent, still no raise
+    s.stop_cue()
+    assert len(tried) == 2
 
 
 def test_default_backend_on_darwin_prefers_afplay(monkeypatch):

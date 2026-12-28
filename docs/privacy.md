@@ -244,11 +244,13 @@ the count above:
 
 ## Your clipboard
 
-To insert a dictation the app briefly puts your text on the clipboard, presses
-`Ctrl+V`, and then puts your original clipboard contents back — including
-images, files and rich text, not just plain text. If you copied something new
-in that fraction of a second, the app notices and leaves your new clipboard
-alone rather than overwriting it. That borrow-and-return is the only time
+To insert a dictation the app puts your text on the clipboard, presses `Ctrl+V`,
+and then puts your original clipboard contents back — including images, files
+and rich text, not just plain text. Your text normally stays there for up to a
+second, so that a busy program can still read it, and goes sooner when you press
+a key like `Ctrl` or the right mouse button. If you copied something new in that
+time, the app notices and leaves your new clipboard alone rather than
+overwriting it. That borrow-and-return is the only time
 Rekounts touches your clipboard; a dictation it could not deliver is left in
 your History, never parked on the clipboard.
 

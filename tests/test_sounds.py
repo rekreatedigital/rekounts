@@ -73,12 +73,45 @@ def test_start_stop_and_error_cues_are_distinct():
 
 
 # --------------------------------------------------------------- resilience
-def test_backend_failure_is_swallowed_and_silences_further_cues():
+def test_cues_come_back_once_there_is_a_loudspeaker(caplog):
+    """A headset connected after the start brought the microphone, but no sounds."""
+    caplog.set_level("INFO", logger="rekounts.sounds")
     s, backend = make(enabled=True, backend=FakeBackend(fail=True))
-    s.start_cue()          # must not raise
-    backend.fail = False   # even if the backend recovers, we stay quiet
+    for _ in range(4):
+        s.start_cue()      # must not raise, and must not fill the log
+    assert caplog.text.count("audio cue failed") == 1
+    backend.fail = False
     s.stop_cue()
-    assert backend.played == []
+    assert backend.played == [STOP_CUE]
+    backend.fail = True
+    s.start_cue()
+    assert caplog.text.count("audio cue failed") == 2
+
+
+def test_two_cues_in_a_row_that_fail_are_one_line_in_the_log(caplog):
+    """The stop sound failed before the start sound had noted that it was fine."""
+    caplog.set_level("INFO", logger="rekounts.sounds")
+    queued = []
+    s, backend = make(enabled=True, spawn=queued.append)
+    lock = s._play_lock
+
+    class OtherThreadGoesNext:
+        def __enter__(self):
+            lock.acquire()
+
+        def __exit__(self, *exc):
+            lock.release()
+            if queued:
+                backend.fail = True             # unplugged after the start sound
+                queued.pop(0)()
+
+    s._play_lock = OtherThreadGoesNext()
+    s.start_cue()
+    s.stop_cue()
+    queued.pop(0)()
+    s.start_cue()
+    queued.pop(0)()
+    assert caplog.text.count("audio cue failed") == 1
 
 
 def test_pending_cues_are_capped_then_accepted_again():

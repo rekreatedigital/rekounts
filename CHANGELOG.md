@@ -7,6 +7,25 @@ The version string lives in one place — `rekounts/__init__.py` — and
 everything else (`pyproject.toml`, the `.exe` file properties) reads it from
 there.
 
+## [0.5.3] — 2026-12-28
+
+For Windows, and as a free preview for the Mac.
+
+- **Your words arrive in slow programs too.** A program that was busy for a moment got
+  what you had copied before instead of what you had said. We saw that once in over 300
+  dictations on Windows, and once on a very busy Mac. Your words now stay on the
+  clipboard for up to a second. What you had copied is back sooner if you press a key
+  like Ctrl or the right mouse button, so your own paste works as before.
+- **What you had copied comes back, also while another program uses the clipboard.** If
+  one held it for only a tenth of a second at the wrong moment, your dictation stayed
+  there and what you had copied was gone: about once in 100 dictations on our test
+  computers. Now Rekounts waits up to 5 seconds until it is free. (Windows only.)
+- **The start and stop sounds come back** when a loudspeaker or headset is connected
+  after a sound could not be played. They stayed off until a restart.
+- On a Mac, a text that comes right after another one no longer waits 2 seconds, and a
+  crash when quitting just after the start is fixed. In lists such as **Privacy &
+  Security**, screens without Retina showed coloured noise instead of the Rekounts icon.
+
 ## [0.5.2] — 2026-12-28
 
 **Please update:** the first point is about your privacy. On a Mac this version is a

@@ -48,8 +48,8 @@ The mark is the site favicon transcribed into that script, which is the icon's
 source of record. The same `.ico` is used by the `.exe`, the tray, the app's
 windows, the installer and the Start-menu shortcut.
 
-The same command also writes `assets/icon.icns` — the macOS bundle icon, ten
-sizes from 16 to 1024 px. It is generated from the identical mark and committed
+The same command also writes `assets/icon.icns` — the macOS bundle icon, eight
+pictures from 32 to 1024 px. It is generated from the identical mark and committed
 like the `.ico`, and writing it needs no Mac.
 
 ### Publishing a speech model (maintainers)

@@ -947,8 +947,8 @@ class ScratchpadRouter:
     """Sends a finished dictation to the pad when the pad is focused.
 
     Wraps the app's :class:`~rekounts.text_inserter.TextInserter` and exposes
-    the same one-method interface (``insert(text) -> outcome``), so the
-    controller and the live-typing loop need no knowledge of the pad at all.
+    the same interface (``insert(text) -> outcome`` and ``finish()``), so the
+    controller needs no knowledge of the pad at all.
 
     Why divert here rather than let the ordinary paste land in the focused pad
     by itself: the insertion path exists to get text into *another process* —
@@ -977,3 +977,6 @@ class ScratchpadRouter:
             return self.inserter.insert(text)
         self.pad.append_dictation(text)
         return self.OUTCOME
+
+    def finish(self):
+        self.inserter.finish()

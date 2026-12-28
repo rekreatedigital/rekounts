@@ -6,7 +6,7 @@ that every MacBook and macOS release has been tested. The pinned ONNX Runtime
 1.23.2 wheels require macOS 13; the previous unqualified macOS 12 claim no longer
 matches the dependencies.
 
-**Status: public preview.** Version 0.5.2 has downloadable disk images for both
+**Status: public preview.** Version 0.5.3 has downloadable disk images for both
 architectures on the [Mac download page](https://rekounts.com/mac.html).
 Native build, speech and interface checks passed on both architectures. A
 supported Mac release still needs the completed [hardware checklist](../MACOS-TESTING.md).
@@ -55,11 +55,11 @@ Option-letter shortcuts can type symbols in other apps; function keys may
 control media unless standard function keys are enabled. The app warns about
 these choices. Fn/Globe by itself is not supported.
 
-Text is pasted with Cmd+V. The clipboard is restored across all available
-formats, including an initially empty clipboard. If Accessibility is explicitly
-denied, the dictation is marked undelivered and retained in History, rather than
-being recorded as a successful paste. A posted paste still cannot prove that
-the receiving app accepted it.
+Text is pasted with Cmd+V. Within about a second the clipboard is restored across
+all available formats, including an initially empty clipboard. If Accessibility is
+explicitly denied, the dictation is marked undelivered and retained in History,
+rather than being recorded as a successful paste. A posted paste still cannot prove
+that the receiving app accepted it.
 
 The pill uses native window ordering on macOS so a state change does not activate
 Rekounts. The Hub and Scratchpad explicitly activate when the user opens them.

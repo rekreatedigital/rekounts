@@ -521,6 +521,14 @@ def test_router_passes_through_to_a_real_inserter():
     assert be.typed == []
 
 
+def test_quitting_reaches_the_inserter_through_the_router():
+    finished = []
+    inserter = _FakeInserter()
+    inserter.finish = lambda: finished.append(True)
+    ScratchpadRouter(_FakePad(True), inserter).finish()
+    assert finished == [True]
+
+
 def test_the_routed_outcome_counts_as_delivered_in_history():
     """A dictation that landed in the pad is not a failed insertion."""
     from rekounts.controller import _insertion_succeeded

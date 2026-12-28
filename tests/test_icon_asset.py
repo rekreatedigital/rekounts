@@ -70,10 +70,11 @@ def test_small_entries_are_bitmaps_and_large_ones_are_png():
 # generic icon and no build warning at all.
 ICNS = REPO_ROOT / "assets" / "icon.icns"
 
-# The set Apple's own iconutil emits from a complete .iconset, in order.
+# Without icp4 and icp5: macOS 15 drew the PNG in them as coloured noise, wherever an
+# ordinary screen shows the icon small (seen in System Settings > Accessibility).
 EXPECTED_ICNS = (
-    ("icp4", 16), ("icp5", 32), ("ic11", 32), ("ic12", 64), ("ic07", 128),
-    ("ic13", 256), ("ic08", 256), ("ic14", 512), ("ic09", 512), ("ic10", 1024),
+    ("ic11", 32), ("ic12", 64), ("ic07", 128), ("ic13", 256), ("ic08", 256),
+    ("ic14", 512), ("ic09", 512), ("ic10", 1024),
 )
 
 

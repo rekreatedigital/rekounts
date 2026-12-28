@@ -55,6 +55,8 @@ using an Actions artifact. There is no completed hardware run recorded here yet.
 - [ ] Accents, emoji, punctuation and a long dictation arrive intact.
 - [ ] Copy rich text or an image (Control+Shift+Cmd+4), dictate, then paste
       manually: the original clipboard contents survive.
+- [ ] Press Cmd+V as soon as a dictation appears: your own copy arrives, not the
+      dictation a second time.
 - [ ] Begin with an empty clipboard: it is still empty after dictation.
 - [ ] Copy something during insertion: the user's newer copy is not overwritten.
 - [ ] Switch to another app before delivery: no text goes to the wrong app.

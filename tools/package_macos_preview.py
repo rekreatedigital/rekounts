@@ -37,10 +37,11 @@ INSTALL
 4. First launch downloads the speech model (about 486 MB). The interface
    may take a few minutes to appear. Later launches use the downloaded model.
 5. In Rekounts' Permissions window, choose Allow for Microphone and
-   Accessibility, and switch Rekounts on where macOS asks for it. Then choose
-   it for Input Monitoring too. macOS does not always ask about that one; if
-   nothing happens, carry on. If it offers to quit and reopen Rekounts,
-   choose Later.
+   Accessibility, and switch Rekounts on where macOS asks for it. If macOS
+   asks about keystrokes instead of Accessibility, allow that, then choose
+   Allow for Accessibility once more. Choose it for Input Monitoring too.
+   macOS does not always ask about that one; if nothing happens, carry on.
+   If it offers to quit and reopen Rekounts, choose Later.
 6. Quit and reopen Rekounts from its menu-bar icon. If the hotkey does nothing
    then, choose Open Settings next to Input Monitoring and switch Rekounts on.
 7. Open TextEdit, click in a new document, hold Control + Command, say a

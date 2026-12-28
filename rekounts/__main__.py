@@ -864,13 +864,28 @@ def main():
 
 def _finish_last_dictation(controller, process_events, limit=20.0):
     """Quit means "after this": what was just said still reaches the cursor and
-    History. Bounded, so a stuck transcription cannot keep the app alive."""
+    History, and what had been copied before it is back on the clipboard. Bounded,
+    so neither a stuck transcription nor another program can keep the app alive."""
     controller.stop_recording()
     give_up = time.monotonic() + limit
     while controller.sm.state.name != "IDLE" and time.monotonic() < give_up:
         time.sleep(0.02)
         process_events()
     process_events()          # words for the note pad may still be in its queue
+    controller.inserter.finish()
+
+
+def _leave(code):
+    """End the app with ``code``, once cleanup() has put everything away.
+
+    On a Mac at once. A normal exit takes the speech engine's memory apart, and
+    its own threads may still be calculating then (quit just after the start,
+    say): macOS reported that Rekounts had quit unexpectedly.
+    """
+    if sys.platform == "darwin":
+        logging.shutdown()
+        os._exit(code)
+    sys.exit(code)
 
 
 def _run():
@@ -1589,7 +1604,7 @@ def _run():
     # tray.notify enforces the notifications switch itself now.
     tray.notify("Rekounts is running. Hold or double-tap %s to dictate."
                 % _pretty_hotkey(cfg))
-    sys.exit(app.exec())
+    _leave(app.exec())
 
 
 if __name__ == "__main__":
