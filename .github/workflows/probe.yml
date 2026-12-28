@@ -22,7 +22,7 @@ jobs:
       - run: python -m pip install --quiet --disable-pip-version-check sounddevice numpy pillow
       # Voicemeeter, a donationware of VB-Audio (www.voicemeeter.com): brings a microphone of its own
       - shell: bash
-        run: curl --fail --location --retry 3 --output second.zip https://download.vb-audio.com/Download_CABLE/VoicemeeterSetup_v1134.zip && unzip -o -q second.zip -d second && ls -l second
+        run: curl --fail --location --retry 3 --output second.zip https://download.vb-audio.com/Download_CABLE/VoicemeeterSetup_v1134.zip && python -m zipfile -e second.zip second && ls -l second
       - timeout-minutes: 4
         run: python probe.py
       - uses: actions/upload-artifact@v4
