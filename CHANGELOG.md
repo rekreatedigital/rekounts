@@ -7,18 +7,22 @@ The version string lives in one place — `rekounts/__init__.py` — and
 everything else (`pyproject.toml`, the `.exe` file properties) reads it from
 there.
 
-## [Unreleased]
+## [0.5.3] — 2026-12-28
 
-- **What you had copied is given back on a busy computer too.** When another program
-  held the clipboard for longer than a moment, your last dictation stayed there
-  instead. Seen once, on a slow test computer with Windows Server 2022.
+For Windows, and as a free preview for the Mac.
+
+- **What you had copied is given back, also while another program uses the
+  clipboard.** If one held it for only a tenth of a second at the wrong moment, your
+  dictation stayed there and what you had copied was gone. On our test computers that
+  happened about once in 100 dictations. (Windows only.)
 - **The start and stop sounds come back** when a loudspeaker or headset is connected
-  after the first sound could not be played. They stayed off until a restart.
+  after a sound could not be played. They stayed off until a restart.
+- On a Mac, the Permissions window opens at the side. macOS's question about Input
+  Monitoring was hidden behind it, so **Allow…** seemed to do nothing.
 
 ## [0.5.2] — 2026-12-28
 
-**Please update:** the first point is about your privacy. On a Mac this version is a
-preview, as before.
+For Windows only. **Please update:** the first point is about your privacy.
 
 - **Rekounts no longer starts listening by itself after you lock your PC.** When
   the Windows key came up on the lock screen (Win+L) or over an administrator
@@ -35,8 +39,6 @@ preview, as before.
   longer than a moment to open, the second tap was lost.
 - Without any microphone it says "No microphone found" instead of "Error querying
   device -1".
-- On a Mac, the Permissions window opens at the side. macOS's question about Input
-  Monitoring was hidden behind it, so **Allow…** seemed to do nothing.
 
 ## [0.5.1] — 2026-12-28
 

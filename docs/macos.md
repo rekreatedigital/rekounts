@@ -6,7 +6,7 @@ that every MacBook and macOS release has been tested. The pinned ONNX Runtime
 1.23.2 wheels require macOS 13; the previous unqualified macOS 12 claim no longer
 matches the dependencies.
 
-**Status: public preview.** Version 0.5.2 has downloadable disk images for both
+**Status: public preview.** Version 0.5.3 has downloadable disk images for both
 architectures on the [Mac download page](https://rekounts.com/mac.html).
 Native build, speech and interface checks passed on both architectures. A
 supported Mac release still needs the completed [hardware checklist](../MACOS-TESTING.md).

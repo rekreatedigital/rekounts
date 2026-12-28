@@ -935,8 +935,8 @@ class _Win32Backend:
     def _open_clipboard(self, patience=1.0):
         """OpenClipboard, waiting a moment if another app is holding it.
 
-        On a busy computer that can take longer than the 60 ms we used to wait.
-        Then what the user had copied was gone, and the dictation in its place.
+        It used to be 60 ms. A program that held it for a tenth of a second cost
+        the user what they had copied: the dictation stayed there instead.
         """
         if self._clip is None:
             return False
@@ -947,7 +947,6 @@ class _Win32Backend:
                 return True
             except Exception:
                 if time.monotonic() >= deadline:
-                    log.warning("another program is holding the clipboard")
                     return False
                 time.sleep(0.01)
 
@@ -955,7 +954,8 @@ class _Win32Backend:
         if self._clip is None:
             return None
         if not self._open_clipboard():
-            return None
+            # Pasting without a backup could cost what was copied. Typing cannot.
+            raise RuntimeError("another program is holding the clipboard")
         data = {}
         try:
             fmt = 0
@@ -1006,9 +1006,15 @@ class _Win32Backend:
     def restore_clipboard(self, snapshot):
         if snapshot is None or self._clip is None:
             return
+        ours = self.clipboard_sequence()
         if not self._open_clipboard():
+            log.warning("could not put back what was copied before the dictation: "
+                        "another program is holding the clipboard")
             return
         try:
+            if self.clipboard_sequence() != ours:
+                log.info("something new was copied while we waited; it stays")
+                return
             self._clip.EmptyClipboard()
             for fmt, val in snapshot.items():
                 try:
@@ -1264,9 +1270,8 @@ class TextInserter:
         returning FAILED and pointing at History — is more honest in Notepad
         and worse everywhere else. Deciding that is a product call about the
         default delivery path, not a bug fix, so it is written down here rather
-        than made quietly. The path is rare: backup/restore already swallow
-        their own errors, so only set_clipboard_text or send_paste can trigger
-        it.
+        than made quietly. The path is rare: it takes a clipboard that another
+        program holds for a whole second, or a send_paste that is refused.
         """
         if not text:
             return InsertResult.SKIPPED

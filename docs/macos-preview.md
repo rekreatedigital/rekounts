@@ -1,6 +1,6 @@
 # Install the free Mac preview
 
-Download from the [0.5.2 Mac preview release](https://github.com/rekreatedigital/rekounts/releases/tag/v0.5.2-mac-preview.1).
+Download from the [0.5.3 Mac preview release](https://github.com/rekreatedigital/rekounts/releases/tag/v0.5.3-mac-preview.1).
 This preview is for testing on a real Mac before a supported Mac release.
 It is not Developer ID signed or notarized by Apple. You do not need an Apple
 Developer membership or payment to try it.
@@ -55,7 +55,7 @@ For example: `M2 / macOS 15.7 / TextEdit passed / browser paste failed`.
 Avoid including private dictation. A fuller checklist is in
 [MACOS-TESTING.md](../MACOS-TESTING.md).
 
-The current app reports version **0.5.2**, published as `v0.5.2-mac-preview.1`.
+The current app reports version **0.5.3**, published as `v0.5.3-mac-preview.1`.
 It is built from the same code as the Windows release of that version and has the
 optional Nano model for English (Settings → Speech model), which is also the
 faster one on a Mac ([measured](accuracy.md)). Tell us how it does with your
