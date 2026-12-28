@@ -1,5 +1,5 @@
 # Whole dictations with a published version of Rekounts, on GitHub's throwaway Windows computers.
-# For the next version: change RELEASE, commit, push to this branch. A pre-release works too. Every line below is one job of 3 to 7 minutes.
+# For the next version: change RELEASE and INSTALLER, commit, push to this branch. A pre-release works too. Every line below is one job of 3 to 7 minutes.
 name: windows-e2e-extra
 on:
   push:
@@ -15,14 +15,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {part: carry-on, os: windows-2025, release: v0.5.3}
-          - {part: carry-on, os: windows-2022, release: v0.5.3}
-          - {part: carry-on, os: windows-2025, release: v0.5.2}
-    name: ${{ matrix.part }} (${{ matrix.os }}) ${{ matrix.release }}
+          - {part: carry-on, os: windows-2025}
+          - {part: carry-on, os: windows-2022}
+          - {part: shared-clipboard, os: windows-2025}
+          - {part: shared-clipboard, os: windows-2022}
+          - {part: user, os: windows-2025}
+          - {part: user, os: windows-2022}
+          - {part: busy, os: windows-2025}
+          - {part: busy, os: windows-2022}
+          - {part: stress, os: windows-2025}
+          - {part: late, os: windows-2025}
+          - {part: habits, os: windows-2025}
+    name: ${{ matrix.part }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
-      RELEASE: ${{ matrix.release || 'v0.5.3' }}
+      RELEASE: v0.5.3
+      INSTALLER: "57e9d13eb31eb98a66fc923ddeea26ff477476e5415d372012e89e31d256f18f"      # its SHA-256, so that no job tests another file by accident
       PYTHONUTF8: "1"
       PYTHONUNBUFFERED: "1"
     steps:
@@ -36,6 +45,7 @@ jobs:
           gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --dir files --pattern Rekounts-Setup.exe --pattern SHA256SUMS.txt
           curl --fail --location --retry 3 --output files/jfk.flac https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.0.3/tests/data/jfk.flac
           curl --fail --location --retry 3 --output files/physicsworks.wav https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.1.0/tests/data/physicsworks.wav
+          echo "$INSTALLER  files/Rekounts-Setup.exe" | sha256sum --check
           ls -l files
       # v1.0.6: installs VB-CABLE. What is played on its one end comes out of its other end, the microphone.
       - name: A sound card made of software
@@ -57,4 +67,4 @@ jobs:
         run: python e2e.py files ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "${{ matrix.part }}-${{ matrix.os }}${{ matrix.release }}", path: out}
+        with: {name: "${{ matrix.part }}-${{ matrix.os }}", path: out}

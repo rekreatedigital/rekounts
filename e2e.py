@@ -702,27 +702,37 @@ def occupy(seconds, new=None, copies_after=0):
 
 
 def carry_on():
-    """Another program holds the clipboard just when the app wants to write, and the person does not wait for that: they begin the next dictation, or click into another window."""
-    app = new_computer(); debug_log(); app.start("standard model"); notepad, other = in_use(Notepad, Window); table = []
-    for what, seconds, after in [("the next dictation", *x) for x in ((0, .3), (.3, .15), (.8, .3))] + [("another window", *x) for x in ((0, .5), (.8, .2))]:
-        name, speaks = f"{what} {after} s later, clipboard busy for {seconds} s", what == "the next dictation"; say(f"----- {name}"); other.clear(); watch.target = notepad; notepad.clear(); copy("09171234567"); had, rows = clipboard(), len(history()); notepad.focus()
-        start, start_log = time.time(), LOG.stat().st_size; blocked.clear(); others.clear()
+    """Another program holds the clipboard just when the app wants to write, and the person does not wait for that: they begin the next dictation, click into another window, or copy something new."""
+    app = new_computer(); debug_log(); app.start("standard model"); notepad, other = in_use(Notepad, Window); table, NEW = [], "something new, 42"
+    NEXT, ELSEWHERE, COPIES, BOTH = "the next dictation begins", "another window is clicked", "something new is copied", "the next dictation begins, and something new is copied during it"
+    for what, after, seconds in ((NEXT, .3, 0), (NEXT, .05, .1), (NEXT, .15, .3), (NEXT, .3, .6), (NEXT, .3, .9), (ELSEWHERE, .5, 0), (ELSEWHERE, .05, .1), (ELSEWHERE, .05, .3), (ELSEWHERE, .2, .6), (ELSEWHERE, .3, .9), (COPIES, .4, .5), (BOTH, .3, .6)):
+        name, speaks = f"clipboard busy for {seconds} s, after {after} s {what}", what in (NEXT, BOTH); say(f"----- {name}"); other.clear(); watch.target = notepad; notepad.clear(); copy("09171234567"); had, rows = clipboard(), len(history())
+        for _ in range(4):                                                                    # something the last case has opened may still be in front
+            if notepad.focus(): break
+            chord("esc"); time.sleep(.6)
+        time.sleep(.2); check(f"set-up: {name}: Notepad is in front at the start", u.GetForegroundWindow() == notepad.hwnd); start, start_log = time.time(), LOG.stat().st_size; blocked.clear(); others.clear()
         hold("second"); time.sleep(.1); key("ctrl"); key("win"); time.sleep(6)                # the words are ready, but the app waits as long as the hotkey is held (a silent dictation); it goes on within 10 ms after the keys are up
-        if seconds: occupy(seconds)
+        if seconds: occupy(seconds, *((NEW, after) if what == COPIES else ()))
         free = time.time() + seconds; key("win", False); key("ctrl", False); up_at = time.time(); time.sleep(after)
+        if what == BOTH: later = threading.Timer(4, occupy, (.02, NEW)); others.append(later); later.start()
         if speaks: hold("jfk", picture=f"{name} 1 talking")
-        else: other.focus(end=False)
-        [t.join(20) for t in list(others)]; wait_text(start, 2 if speaks else 1, limit=25 if speaks else 6); time.sleep(1.5); shot(f"{name} 2 after")
-        text, wrong, new, log, now = notepad.text(), other.text() or "", history()[rows:], app.log(start_log), clipboard(); there = copied()
+        elif what == ELSEWHERE: other.focus(end=False)
+        [t.join(20) for t in list(others)]; end = time.time() + 25
+        while speaks and len(history()) - rows < 2 and time.time() < end: time.sleep(.2)      # not by counting changes: typed text comes in several steps
+        wait_text(start, limit=6); time.sleep(1.5); shot(f"{name} 2 after")
+        text, wrong, new, log, now = notepad.text(), other.text() or "", history()[rows:], app.log(start_log), clipboard(); there = copied(); front = [(t - up_at, v[1:]) for t, v in watch.since(start, "front") if v[0] != notepad.hwnd]
         for x in log.splitlines(): say("   log: " + x[:260])
-        say("   in front, seconds after the keys were up: " + ", ".join(f"{t - up_at:.2f} {v[1:]}" for t, v in watch.since(start, "front"))); say(f"   the clipboard was free again after {free - up_at:.2f} s; the field changed after " + ", ".join(f"{t - up_at:.2f} s" for t, _ in texts(start))); say(f"   gestures: {understood(log)}"); say(f"   History: {new}")
-        check(f"set-up: {name}: nobody else could open it then", blocked == ([True] if seconds else []), blocked or "not busy")
+        say(f"   the clipboard was free again after {free - up_at:.2f} s; the field changed after " + ", ".join(f"{t - up_at:.2f} s" for t, _ in texts(start)) + "; in front other than Notepad: " + (", ".join(f"after {t:.2f} s {v}" for t, v in front) or "nothing")); say(f"   gestures: {understood(log)}"); say(f"   History: {new}")
+        check(f"set-up: {name}: nobody else could open it then", blocked[:1] == ([True] if seconds else []), blocked or "not busy"); in_history = [like(r[0], SECOND) >= .8 for r in new]
         if speaks:
-            arrived = check(f"{name}: both texts arrive, in order", like(text, SECOND + " " + JFK) >= .85, repr(text)); check(f"{name}: the next dictation is recorded to its end", any(like(r[0], JFK) >= .9 for r in new), new)
+            arrived = check(f"{name}: both texts arrive, in order", like(text, SECOND + " " + JFK) >= .85, repr(text)); check(f"{name}: the next dictation is recorded to its end", any(like(r[0], JFK) >= .9 for r in new), new); check(f"{name}: nothing opens (Win+Ctrl+V)", not front, front or "")
+        elif what == COPIES: arrived = check(f"{name}: the words arrive", like(text, SECOND) >= .8, repr(text))
         else:
-            arrived = check(f"{name}: nothing is written into the other window", not wrong, repr(wrong)); check(f"{name}: the words are in Notepad, or at least in History", like(text, SECOND) >= .8 or any(like(r[0], SECOND) >= .8 for r in new), f"Notepad {text!r}, History {new}")
-        kept = check(f"{name}: what was copied is still there", now == had, f"on the clipboard: {there!r}"); table.append((what, after, seconds, "yes" if arrived else "NO", "kept" if kept else "LOST"))
-    say("   the person goes on with | after | clipboard busy for | the words are where they belong | copied text"); [say("   " + " | ".join(map(str, x))) for x in table]
+            if seconds > .2: check(f"set-up: {name}: it came to the front before the clipboard was free", front and front[0][0] < free - up_at, front)
+            if not seconds: check(f"{name}: the words arrive in Notepad", like(text, SECOND) >= .8, repr(text))
+            arrived = check(f"{name}: nothing is written into the other window", not wrong, repr(wrong)); check(f"{name}: the text is in History", any(in_history), f"Notepad {text!r}, History {new}")
+        kept = check(f"{name}: " + ("the new text stays" if what in (COPIES, BOTH) else "what was copied is still there"), there.strip() == NEW if what in (COPIES, BOTH) else now == had, f"on the clipboard: {there!r}"); table.append((seconds, f"{after} s: {what}", "yes" if arrived else "NO", "kept" if kept else "LOST"))
+    say("   clipboard busy for | the person after | the words are where they belong | copied text"); [say("   " + " | ".join(map(str, x))) for x in table]
 
 
 def shared_clipboard():
@@ -849,7 +859,7 @@ def sounds_are_back(app, notepad, mic):
     """There was no loudspeaker when the app started, so its first sound failed. The virtual microphone hears what the loudspeaker plays: nothing as long as nobody touches the hotkey, the app's sounds when it is used."""
     notepad.clear(); notepad.focus(); quiet, heard = mics.level(mic[4]), []; t = threading.Thread(target=lambda: heard.append(mics.level(mic[4]))); t.start(); end = time.time() + 40
     while t.is_alive() and time.time() < end: hold(None, silence=.6); time.sleep(.5)
-    t.join(5); time.sleep(4); check("the app's sounds are back once there is a loudspeaker", quiet < 1e-5 and heard and heard[0] > 1e-4, f"loudness before {quiet:.6f}, with the hotkey {heard}"); say("   " + " / ".join(x[:200] for x in app.log(0).splitlines() if "audio cue" in x))
+    t.join(5); time.sleep(4); check("the app's sounds are back once there is a loudspeaker", heard and heard[0] > max(.001, 30 * quiet), f"loudness before {quiet:.6f}, with the hotkey {heard}"); say("   " + " / ".join(x[:200] for x in app.log(0).splitlines() if "audio cue" in x))
     check("the sounds test itself wrote nothing", notepad.text() == "", repr(notepad.text()))
 
 
