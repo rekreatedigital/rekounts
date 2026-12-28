@@ -399,8 +399,43 @@ def finish_keep(tag, before, at, ok=None):
     return ok
 
 
+def open_once(at, limit=220):
+    """open -a once; wait for the start line, or for a blocking question of macOS. Returns ('started', None), ('blocked', dialog) or ('silent', None)."""
+    subprocess.Popen(["open", "-a", APP], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); t = time.time()
+    while time.time() - t < limit:
+        if "Rekounts started" in log_from(at): return "started", None
+        q = next((x for x in dialogs() if a_question(x) or wants_password(x)), None)
+        if q is not None: return "blocked", q
+        time.sleep(0.5)
+    return "silent", None
+
+
+def close_gatekeeper_windows():
+    for d in dialogs():
+        go = next((b for b in ("Cancel", "Done") if b in d[3]), None); go and press(d[3][go]); time.sleep(0.4)
+    sh("killall 'System Settings' coreautha CoreServicesUIAgent universalAccessAuthWarn UserNotificationCenter", show=False); time.sleep(1.2)
+
+
+def substitute(tag, before, at):
+    """Stand-in for the human typing their password at Open Anyway, on a throwaway Mac. Two ways the coordinator named, in order; the download mark is kept on, no account is touched, security is not switched off globally."""
+    say("=== STAND-IN for the human password (throwaway machine only); the download mark stays on ==="); close_gatekeeper_windows()
+    # Way 1: a per-app Gatekeeper allowance, the way Open Anyway records one after you authenticate.
+    code, out = sh(["sudo", "spctl", "--add", "--label", "RekountsStandIn", APP]); say("way 1 — `spctl --add` says:", f"exit {code}:", (out.strip() or "(no output)")[:200]); sh(["sudo", "spctl", "--enable", "--label", "RekountsStandIn"], show=False)
+    at1 = log_size(); r, q = open_once(at1); say("way 1 — after spctl --add and open:", r + (f", macOS shows {same(q)}" if q else "")); q and note(f"{tag}-way1-blocked", q)
+    if r == "started": check(f"{tag}: way 1 (spctl --add) lets the marked app start", True); return finish_keep(tag, before, at1, True)
+    check(f"{tag}: way 1 (spctl --add) lets the marked app start", False, r if not q else "still blocked"); close_gatekeeper_windows()
+    # Way 2: set the user-approved bit 0x0040 in the mark's first field, every other field unchanged — the state the mark is in once a person has approved the app.
+    b2 = mark_on()
+    if b2:
+        parts = b2.split(";"); flags = int(parts[0], 16) | 0x0040; newmark = ";".join([f"{flags:04x}"] + parts[1:]); sh(["xattr", "-w", "com.apple.quarantine", newmark, APP]); say(f"way 2 — the user-approved bit 0x0040 on the mark: before {b2} -> after {mark_on()}")
+    else: say("way 2 — no mark is left to set the bit on")
+    at2 = log_size(); r, q = open_once(at2); say("way 2 — after the approved bit and open:", r + (f", macOS shows {same(q)}" if q else "")); q and note(f"{tag}-way2-blocked", q)
+    if r != "started": check(f"{tag}: way 2 (user-approved bit) lets the marked app start", False, r if not q else "still blocked"); say("NEITHER way started it; this says nothing about the app itself"); close_gatekeeper_windows(); return None
+    check(f"{tag}: way 2 (user-approved bit) lets the marked app start", True); return finish_keep(tag, before, at2, True)
+
+
 def first_open_keep(tag):
-    """The guide's open step, but the download mark is never taken off. The password is avoided by the opened rule, not by any account trick; if a password is still asked, the test fails honestly and leaves the mark on."""
+    """The guide's open step, but the download mark is never taken off. The password is avoided by the opened rule, not by any account trick; if a password is still asked, a throwaway stand-in takes over and the mark stays on."""
     before = mark_on(); say("the mark 'from the internet' before opening:", before or "(none)")
     at = log_size(); subprocess.Popen(["open", "-a", APP], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); t = time.time(); started = lambda: "Rekounts started" in log_from(at)
     d = wait_for(260, lambda: next((x for x in dialogs() if a_question(x)), None) or (started() and "started")); say(f"after {time.time() - t:.0f} s")
@@ -419,7 +454,7 @@ def first_open_keep(tag):
             if same(d) in seen: continue
             time.sleep(0.8); seen.add(same(d)); note(f"{tag}-after-open-anyway-{len(seen)}", d); steps.append(list(d[3]) or d[0])
             if wants_password(d):
-                check(f"{tag}: Open Anyway needs no typed password once the rule is open", False, "rights it looked at: " + ", ".join(rights_evaluated())); go = d[3].get("Cancel"); go and press(go); say("left the password window by Cancel; the mark stays on"); return None
+                note(f"{tag}-password", d); check(f"{tag}: Open Anyway needs no typed password once the rule is open", False, "rights it looked at: " + (", ".join(rights_evaluated()) or "(none — it is a LocalAuthentication admin check, not a right)")); go = d[3].get("Cancel"); go and press(go); say("left the password window by Cancel; the mark stays on; no password was looked for"); return substitute(tag, before, at)
             go = next((x for x in ("Open Anyway", "Open") if x in d[3]), None); go and press(d[3][go]); say("pressed", go)
         time.sleep(0.5)
     say("questions on the way:", steps); ok = wait_for(320, started); return finish_keep(tag, before, at, ok)
@@ -430,7 +465,7 @@ QSTARTED = [False]
 
 def quar_rule(): open_auth_rules("com.apple.ServiceManagement.daemons.modify")
 def quar_install(): within(200, "quar install", open_and_drag, "quar", NEW)
-def quar_open(): QSTARTED[0] = bool(within(520, "quar first open", first_open_keep, "quar"))
+def quar_open(): QSTARTED[0] = bool(within(820, "quar first open", first_open_keep, "quar"))
 
 
 def quar_permit():
@@ -451,9 +486,9 @@ def quar_reopen():
 def quar_update():
     if not QSTARTED[0] or END - time.time() < 330: return say("the update part (Q5) is skipped: Q1-4 come first and there is little time left")
     quit_app(); sh(["tccutil", "reset", "All", BID]); within(200, "quar u install 0.5.2", open_and_drag, "quar-u052", OLD)
-    if not within(520, "quar u open 0.5.2", first_open_keep, "quar-u052"): return say("Q5: the marked 0.5.2 did not start either; stopping the update part")
+    if not within(820, "quar u open 0.5.2", first_open_keep, "quar-u052"): return say("Q5: the marked 0.5.2 did not start either; stopping the update part")
     quit_app(); sh("killall 'System Settings' universalAccessAuthWarn UserNotificationCenter", show=False); grant(BID, THREE, requirement()[1]); launch(); within(120, "quar u dictate 0.5.2", dictate_or_follow_the_guide, "quar-u052-dictation"); quit_app()
-    within(200, "quar u replace 0.5.3", open_and_drag, "quar-u053", NEW, True); r = within(520, "quar u open 0.5.3", first_open_keep, "quar-u053")
+    within(200, "quar u replace 0.5.3", open_and_drag, "quar-u053", NEW, True); r = within(820, "quar u open 0.5.3", first_open_keep, "quar-u053")
     check("quar update: the replaced 0.5.3 starts through Open Anyway with the mark on", bool(r), r)
 
 

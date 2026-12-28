@@ -1,1 +1,1 @@
-the marked app through Open Anyway, on three Macs at once: does it start, and from Applications (one artifact per machine)
+the stand-in for the human password, one round on three Macs: spctl --add, then the user-approved 0x0040 bit on the mark

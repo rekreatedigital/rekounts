@@ -56,9 +56,9 @@ jobs:
       - run: echo "PARTS=$(cat run-guide.txt)" >> "$GITHUB_ENV"
       - name: Does the marked app start through Open Anyway?
         if: ${{ !cancelled() }}
-        timeout-minutes: 20
+        timeout-minutes: 30
         env: {E2E_OUT: out-guide}
-        run: mkdir -p out-guide; cp out/source.txt out-guide/; python -u guide26.py quar 16 2>&1 | tee out-guide/log.txt
+        run: mkdir -p out-guide; cp out/source.txt out-guide/; python -u guide26.py quar 20 2>&1 | tee out-guide/log.txt
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: {name: 'guide-${{ matrix.machine }}', path: out-guide}
