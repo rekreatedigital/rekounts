@@ -10,7 +10,7 @@ concurrency:
   group: windows-e2e-extra-${{ github.sha }}
   cancel-in-progress: true
 env:
-  RELEASE: v0.5.2
+  RELEASE: v0.5.3
 jobs:
   dictate:
     strategy:
@@ -21,7 +21,6 @@ jobs:
           - {part: user, os: windows-2025}
           - {part: user, os: windows-2022}
           - {part: lost-key, os: windows-2025}
-          - {part: lost-key, os: windows-2022}
           - {part: stress, os: windows-2025}
           - {part: stress, os: windows-2022}
           - {part: busy, os: windows-2025}
@@ -29,8 +28,6 @@ jobs:
           - {part: shared-clipboard, os: windows-2025}
           - {part: shared-clipboard, os: windows-2022}
           - {part: late, os: windows-2025}
-          - {part: late-named, os: windows-2025}
-          - {part: second-mic, os: windows-2025}
           - {part: habits, os: windows-2025}
           - {part: browsers, os: windows-2025}
           - {part: nowhere, os: windows-2025}

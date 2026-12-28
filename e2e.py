@@ -680,39 +680,54 @@ def busy():
 
 
 def shared_clipboard():
-    """Another program has the clipboard open just when the app needs it: once while the app saves what was copied, once while it puts that back.
-    Do the words arrive, and is the copied text still there afterwards?"""
-    app = new_computer(); app.start("standard model"); notepad, = in_use(Notepad); watch.target = notepad; table = []
-    blocked = []
-    def occupy(seconds):
-        """As another program does: open it, read a while, close it. Returns as soon as it is open.
+    """Another program uses the clipboard just when the app needs it: once while the app saves what was copied, once while it puts that back.
+    Do the words arrive, and is the copied text still there afterwards? If the other program copies something new, that has to stay."""
+    app = new_computer(); app.start("standard model"); notepad, = in_use(Notepad); watch.target = notepad; table, blocked, others, NEW = [], [], [], "something new, 42"
+    u.CreateWindowExW.restype, u.CreateWindowExW.argtypes = w.HWND, [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.HWND, w.HANDLE, w.HANDLE, w.LPVOID]
+    u.SetClipboardData.restype, u.SetClipboardData.argtypes = w.HANDLE, [w.UINT, w.HANDLE]; k.GlobalAlloc.restype, k.GlobalAlloc.argtypes = w.HANDLE, [w.UINT, ctypes.c_size_t]
+    def occupy(seconds, new=None, copies_after=0):
+        """As another program does: open it, read everything (or copy something new `copies_after` seconds later), close it after `seconds`. Returns as soon as it is open.
         It takes a window of its own: Windows lets two programs in at the same time if neither of them names one, and the app does not."""
         is_open = threading.Event()
         def work():
-            u.CreateWindowExW.restype, u.CreateWindowExW.argtypes = w.HWND, [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.HWND, w.HANDLE, w.HANDLE, w.LPVOID]
             mine = u.CreateWindowExW(0, "Static", "e2e", 0, 0, 0, 0, 0, w.HWND(-3), None, None, None)
             while not u.OpenClipboard(mine): time.sleep(.001)
-            is_open.set(); time.sleep(seconds); u.CloseClipboard(); u.DestroyWindow(mine)
-        if not seconds: return
-        threading.Thread(target=work).start(); is_open.wait(5); got_in = u.OpenClipboard(None); blocked.append(not got_in)
+            is_open.set(); end = time.perf_counter() + seconds
+            if new:
+                time.sleep(copies_after); data = (new + "\0").encode("utf-16-le"); h = k.GlobalAlloc(2, len(data)); ctypes.memmove(k.GlobalLock(h), data, len(data)); k.GlobalUnlock(h); u.EmptyClipboard(); u.SetClipboardData(13, h)
+            else:
+                kind, before = 0, u.GetClipboardSequenceNumber()
+                while kind := u.EnumClipboardFormats(kind): u.GetClipboardData(kind)
+                if u.GetClipboardSequenceNumber() != before: say("   (reading alone changed the clipboard's number)")
+            time.sleep(max(0, end - time.perf_counter())); u.CloseClipboard(); u.DestroyWindow(mine)
+        others.append(threading.Thread(target=work)); others[-1].start(); is_open.wait(5); got_in = u.OpenClipboard(None); blocked.append(not got_in)
         if got_in: u.CloseClipboard()
-    def while_saving(seconds):
+    def while_saving(*how):
         """The words are ready, but the app waits with them as long as the hotkey is held for the next dictation (a silent one here). It goes on within 10 ms after the keys are up."""
-        hold("second"); time.sleep(.1); key("ctrl"); key("win"); time.sleep(6); occupy(seconds); key("win", False); key("ctrl", False)
-    def while_putting_back(seconds):
-        """The app puts it back 0.2 s after it has pasted."""
+        hold("second"); time.sleep(.1); key("ctrl"); key("win"); time.sleep(6)
+        if how[0]: occupy(*how)
+        key("win", False); key("ctrl", False)
+    def after_the_paste(wait_, *how):
         def work():
             seen = u.GetClipboardSequenceNumber()
             while u.GetClipboardSequenceNumber() == seen: time.sleep(.001)
-            time.sleep(.19); occupy(seconds)
-        t = threading.Thread(target=work, daemon=True); t.start(); hold("second")
-    for path, talk in (("saves", while_saving), ("puts it back", while_putting_back)):
-        for seconds in (0, .1, .3, .8):
-            name = f"clipboard busy for {seconds} s while the app {path}"; say(f"----- {name}"); notepad.clear(); copy("09171234567"); had = clipboard(); notepad.focus(); start, start_log = time.time(), LOG.stat().st_size
-            blocked.clear(); talk(seconds); wait_text(start, limit=30); time.sleep(1.5); check(f"set-up: {name}: nobody else could open it then", blocked == ([True] if seconds else []), blocked or "not busy"); text, now, log = notepad.text(), clipboard(), app.log(start_log); there = copied(); how = "typed" if "keystroke fallback" in log else "pasted"
-            for x in log.splitlines(): say("   log: " + x[:330])
-            check(f"{name}: the words arrive", like(text, SECOND) >= .8, f"{how}: {text!r}"); kept = check(f"{name}: what was copied is still there", now == had, f"on the clipboard: {there!r}")
-            table.append((seconds, path, how, "kept" if kept else "LOST", "yes" if re.search("clipboard|paste", log) else "no"))
+            time.sleep(wait_); occupy(*how)
+        if how[0]: others.append(threading.Thread(target=work, daemon=True)); others[-1].start()
+        hold("second")
+    def while_putting_back(*how): after_the_paste(.19, *how)                            # the app puts it back 0.2 s after it has pasted
+    def at_once(*how): after_the_paste(.06, *how)
+    plan = [("saves", while_saving, (x,)) for x in (0, .1, .3, .8, 3)] + [("puts it back", while_putting_back, (x,)) for x in (0, .1, .3, .8, 3)]
+    plan += [("puts it back, and something new is copied just before", while_putting_back, (.3, NEW)), ("puts it back, and something new is copied while it waits", while_putting_back, (.4, NEW, .3))]
+    plan += [("has just pasted, as a clipboard manager does", at_once, (.05,))]
+    for path, talk, how in plan:
+        seconds, new = how[0], how[1:]; name = f"clipboard busy for {seconds} s while the app {path}"; say(f"----- {name}"); notepad.clear(); copy("09171234567"); had = clipboard(); notepad.focus(); start, start_log = time.time(), LOG.stat().st_size
+        blocked.clear(); others.clear(); talk(*how); wait_text(start, limit=30); [t.join(20) for t in list(others)]; time.sleep(1.5); check(f"set-up: {name}: nobody else could open it then", blocked == ([True] if seconds else []), blocked or "not busy")
+        text, now, log = notepad.text(), clipboard(), app.log(start_log); there = copied(); typed = "keystroke fallback" in log; told = bool(re.search("holding the clipboard|something new was copied|clipboard changed", log))
+        for x in log.splitlines(): say("   log: " + x[:330])
+        check(f"{name}: the words arrive", like(text, SECOND) >= .8, f"{'typed' if typed else 'pasted'}: {text!r}"); kept = there.strip() == NEW if new else now == had
+        if (seconds, path) == (3, "puts it back"): check(f"{name}: the app gives up after a while and says so in its log", kept or told, f"on the clipboard: {there!r}")
+        else: check(f"{name}: " + ("the new text stays" if new else "what was copied is still there"), kept, f"on the clipboard: {there!r}")
+        table.append((seconds, path, "typed" if typed else "pasted", ("the new one" if new else "kept") if kept else "LOST", "yes" if told or typed else "no"))
     say("   busy for | while the app | words were | copied text | a word about it in the log"); [say("   " + " | ".join(map(str, x))) for x in table]
 
 
@@ -796,10 +811,19 @@ def late():
         check(f"{name}: the app is still running and writes nothing", app.running() and notepad.text() == "", repr(notepad.text())); return " ".join(lines)
     def says_so(name): log = try_it(name); check(f"{name}: the app says so in plain words", "No microphone found" in log, log[-300:])
     says_so("no microphone at all"); plug_in(); step(dictation, "microphone plugged in after the start", app, notepad, "jfk", JFK, "Copied before")
-    mic = mics.default("in"); say(f"unplugging {mic[4]}: {mics.unplug(mic[3])}"); time.sleep(1); notepad.clear(); says_so("microphone unplugged")
+    mic = mics.default("in"); step(sounds_are_back, app, notepad, mic)
+    notepad.focus(); say(f"unplugging {mic[4]}: {mics.unplug(mic[3])}"); time.sleep(1); notepad.clear(); says_so("microphone unplugged")
     step(at_once, app, notepad, mic); step(unplugged_while_talking, app, notepad, mic)
     if PART == "late-named": return
     app.stop(); app.start("started again, now with the microphone"); step(dictation, "after a new start of the app", app, notepad, "jfk", JFK, "Copied before")
+
+
+def sounds_are_back(app, notepad, mic):
+    """There was no loudspeaker when the app started, so its first sound failed. The virtual microphone hears what the loudspeaker plays: nothing as long as nobody touches the hotkey, the app's sounds when it is used."""
+    notepad.clear(); notepad.focus(); quiet, heard = mics.level(mic[4]), []; t = threading.Thread(target=lambda: heard.append(mics.level(mic[4]))); t.start(); end = time.time() + 40
+    while t.is_alive() and time.time() < end: hold(None, silence=.6); time.sleep(.5)
+    t.join(5); time.sleep(4); check("the app's sounds are back once there is a loudspeaker", quiet < 1e-5 and heard and heard[0] > 1e-4, f"loudness before {quiet:.6f}, with the hotkey {heard}"); say("   " + " / ".join(x[:200] for x in app.log(0).splitlines() if "audio cue" in x))
+    check("the sounds test itself wrote nothing", notepad.text() == "", repr(notepad.text()))
 
 
 def at_once(app, notepad, mic):
