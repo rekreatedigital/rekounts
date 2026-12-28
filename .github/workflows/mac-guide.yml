@@ -13,9 +13,9 @@ jobs:
   accept:
     strategy:
       fail-fast: false
-      matrix: {machine: [macos-26-intel]}
-    # Mac machines are scarce: never more than one of these on each kind of Mac.
-    concurrency: {group: mac-guide, cancel-in-progress: true}
+      matrix: {machine: [macos-26-intel, macos-15-intel, macos-26]}
+    # One per kind of Mac at a time: a new push replaces the one of the same kind, not the others.
+    concurrency: {group: 'mac-guide-${{ matrix.machine }}', cancel-in-progress: true}
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 45
     env:
@@ -54,11 +54,11 @@ jobs:
           (echo "the app under test is the published file of $RELEASE"; cd new && grep "$arch" SHA256SUMS.txt | shasum -a 256 -c -; shasum -a 256 *.dmg) 2>&1 | tee out/source.txt
           tail -n 3 out/setup-*.txt; ls -lR new old; ls -l jfk.flac
       - run: echo "PARTS=$(cat run-guide.txt)" >> "$GITHUB_ENV"
-      - name: The guide step by step for a new person
+      - name: Does the marked app start through Open Anyway?
         if: ${{ !cancelled() }}
-        timeout-minutes: 25
+        timeout-minutes: 20
         env: {E2E_OUT: out-guide}
-        run: mkdir -p out-guide; cp out/source.txt out-guide/; python -u guide26.py newperson 22 2>&1 | tee out-guide/log.txt
+        run: mkdir -p out-guide; cp out/source.txt out-guide/; python -u guide26.py quar 16 2>&1 | tee out-guide/log.txt
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: {name: guide, path: out-guide}

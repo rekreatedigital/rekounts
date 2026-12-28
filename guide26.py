@@ -368,8 +368,100 @@ def update_6_dictate():
 def install_published(): within(200, "1 open and drag", open_and_drag, "1-install", NEW)
 
 
+# --- the quarantine-keeping check: does the marked app really start through Open Anyway? ----------------
+def open_auth_rules(*rights):
+    """Throwaway machine only: let the Gatekeeper-override question go through without a typed password, so the real Open Anyway path can be walked. Opens a named authorization rule, nothing about any account."""
+    for r in rights:
+        code, out = sh(["sudo", "security", "authorizationdb", "write", r, "allow"]); say(f"opened the rule {r}:", "ok" if code == 0 else out.strip())
+
+
+def rights_evaluated():
+    """Only the NAMES of the authorization rights the last override looked at (from authd); never a credential."""
+    code, out = sh(["log", "show", "--last", "4m", "--style", "compact", "--predicate", 'process == "authd" AND composedMessage CONTAINS "evaluate right"'], show=False)
+    return sorted(set(re.findall(r"evaluate right '([\w.-]+)'", out)))
+
+
+def mark_on(): return sh(["xattr", "-p", "com.apple.quarantine", APP], show=False)[1].strip()
+
+
+def running_path():
+    """The full path the running Rekounts was started from: /Applications, or a Gatekeeper AppTranslocation copy."""
+    pid = pid_of("Rekounts"); return sh(["ps", "-p", str(pid), "-o", "comm="], show=False)[1].strip() if pid else None
+
+
+def finish_keep(tag, before, at, ok=None):
+    if ok is None: ok = "Rekounts started" in log_from(at)
+    after = mark_on(); path = running_path(); shot(f"{tag}-after-start")
+    say("the mark 'from the internet' — before opening:", before or "(none)", "| after it started:", after or "(none)")
+    say("Rekounts runs from:", path)
+    check(f"{tag}: with the download mark still on, Rekounts starts by itself after Open Anyway", bool(ok) and bool(after), f"started={bool(ok)}, mark still there={bool(after)}")
+    check(f"{tag}: it runs from /Applications, not a random AppTranslocation copy", bool(path) and "AppTranslocation" not in path and path.startswith("/Applications/"), path)
+    return ok
+
+
+def first_open_keep(tag):
+    """The guide's open step, but the download mark is never taken off. The password is avoided by the opened rule, not by any account trick; if a password is still asked, the test fails honestly and leaves the mark on."""
+    before = mark_on(); say("the mark 'from the internet' before opening:", before or "(none)")
+    at = log_size(); subprocess.Popen(["open", "-a", APP], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); t = time.time(); started = lambda: "Rekounts started" in log_from(at)
+    d = wait_for(260, lambda: next((x for x in dialogs() if a_question(x)), None) or (started() and "started")); say(f"after {time.time() - t:.0f} s")
+    if d == "started": check(f"{tag}: a marked app should be blocked first, but it opened with no question", False, "no Open Anyway was needed"); return finish_keep(tag, before, at, True)
+    if d is None: shot(f"{tag}-nothing"); check(f"{tag}: macOS shows a question for the marked app", False, windows()); return None
+    note(f"{tag}-blocked", d); check(f"{tag}, guide 3: the marked app is blocked with Done and Move to Trash", {"Done", "Move to Trash"} <= set(d[3]), list(d[3])); go = next((x for x in ("Done", "OK") if x in d[3]), None); go and press(d[3][go]); say("pressed", go); time.sleep(1.5); b = None
+    for page in ("com.apple.preference.security?Security", "com.apple.settings.PrivacySecurity.extension"):
+        sh(["open", f"x-apple.systempreferences:{page}"], show=False); b = b or wait_for(20, lambda: next((e for e in everything("System Settings") if attr(e, "AXRole") == "AXButton" and "Open Anyway" in (attr(e, "AXTitle"), attr(e, "AXDescription"))), None))
+        if b is not None: break
+    time.sleep(1); shot(f"{tag}-open-anyway")
+    if not check(f"{tag}, guide 3: Privacy & Security offers Open Anyway", b is not None): return None
+    press(b); seen = set(); t2 = time.time(); steps = []
+    while time.time() - t2 < 330 and log_size() <= at:
+        q = sheet()
+        for d in dialogs() + ([("System Settings", "a sheet in its window", *parts_of(q))] if q is not None else []):
+            if same(d) in seen: continue
+            time.sleep(0.8); seen.add(same(d)); note(f"{tag}-after-open-anyway-{len(seen)}", d); steps.append(list(d[3]) or d[0])
+            if wants_password(d):
+                check(f"{tag}: Open Anyway needs no typed password once the rule is open", False, "rights it looked at: " + ", ".join(rights_evaluated())); go = d[3].get("Cancel"); go and press(go); say("left the password window by Cancel; the mark stays on"); return None
+            go = next((x for x in ("Open Anyway", "Open") if x in d[3]), None); go and press(d[3][go]); say("pressed", go)
+        time.sleep(0.5)
+    say("questions on the way:", steps); ok = wait_for(320, started); return finish_keep(tag, before, at, ok)
+
+
+QSTARTED = [False]
+
+
+def quar_rule(): open_auth_rules("com.apple.ServiceManagement.daemons.modify")
+def quar_install(): within(200, "quar install", open_and_drag, "quar", NEW)
+def quar_open(): QSTARTED[0] = bool(within(520, "quar first open", first_open_keep, "quar"))
+
+
+def quar_permit():
+    if not QSTARTED[0]: return say("the marked app did not start; the rest of the quar check is skipped")
+    say("permissions set by script here; the visible clicks are proven in the guide walk"); quit_app(); sh("killall 'System Settings' universalAccessAuthWarn UserNotificationCenter", show=False); grant(BID, THREE, requirement()[1]); launch(); say("macOS remembers:", {n: remembered(n) for n in PANES})
+
+
+def quar_dictate():
+    if not QSTARTED[0]: return
+    within(150, "quar dictation", dictate_or_follow_the_guide, "quar-dictation"); w = dialogs(); check("quar: a dictation into TextEdit raises no question of macOS", not w, [same(d) for d in w])
+
+
+def quar_reopen():
+    if not QSTARTED[0]: return
+    quit_by_button(); launch(); qs = [d for d in dialogs() if a_question(d)]; check("quar: quitting and opening again asks nothing, no Open Anyway a second time", not qs, [same(d) for d in qs])
+
+
+def quar_update():
+    if not QSTARTED[0] or END - time.time() < 330: return say("the update part (Q5) is skipped: Q1-4 come first and there is little time left")
+    quit_app(); sh(["tccutil", "reset", "All", BID]); within(200, "quar u install 0.5.2", open_and_drag, "quar-u052", OLD)
+    if not within(520, "quar u open 0.5.2", first_open_keep, "quar-u052"): return say("Q5: the marked 0.5.2 did not start either; stopping the update part")
+    quit_app(); sh("killall 'System Settings' universalAccessAuthWarn UserNotificationCenter", show=False); grant(BID, THREE, requirement()[1]); launch(); within(120, "quar u dictate 0.5.2", dictate_or_follow_the_guide, "quar-u052-dictation"); quit_app()
+    within(200, "quar u replace 0.5.3", open_and_drag, "quar-u053", NEW, True); r = within(520, "quar u open 0.5.3", first_open_keep, "quar-u053")
+    check("quar update: the replaced 0.5.3 starts through Open Anyway with the mark on", bool(r), r)
+
+
 BEFORE = []
-if __name__ == "__main__" and sys.argv[1] == "newperson":
+if __name__ == "__main__" and sys.argv[1] == "quar":
+    # Does the PUBLISHED app really start through Open Anyway while the download mark is still on it, and from /Applications?
+    run((about, machine, screen, machine_works, microphone, quar_rule, quar_install, quar_open, quar_permit, quar_dictate, quar_reopen, quar_update))
+elif __name__ == "__main__" and sys.argv[1] == "newperson":
     run((about, machine, screen, machine_works, microphone, prepare, own_password, typing_probe, install_published, start_new, allow_new, reopen_new, dictate_new, update_1_quit))
 elif __name__ == "__main__":
     # a new person installs the earlier preview (same windows, same steps), and later updates to the published one
