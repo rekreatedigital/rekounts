@@ -1,0 +1,36 @@
+name: clean-machine
+on:
+  push:
+    branches: [test/clean-machine-0.5.0]
+# Drafts are only visible with write access. Nothing here writes.
+permissions:
+  contents: write
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {what: fresh, os: windows-2025}
+          - {what: fresh, os: windows-2022}
+          - {what: upgrade, os: windows-2025}
+    name: ${{ matrix.what }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the release files
+        shell: bash
+        run: |
+          gh release download v0.5.0 --repo "$GITHUB_REPOSITORY" --dir files
+          gh release download v0.4.3 --repo "$GITHUB_REPOSITORY" --dir files --pattern Rekounts-Setup-0.4.3.exe
+          curl --fail --location --retry 3 --output files/jfk.flac https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.0.3/tests/data/jfk.flac
+          ls -l files
+      - name: Use it
+        run: python -I check.py ${{ matrix.what }} files
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "${{ matrix.what }}-${{ matrix.os }}", path: out}
