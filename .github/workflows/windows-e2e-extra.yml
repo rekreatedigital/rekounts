@@ -1,7 +1,9 @@
 name: windows-e2e-extra
-on: workflow_dispatch      # waits for the next version
+on:
+  push:
+    branches: [test/windows-e2e-0.5.0]
 permissions:
-  contents: write      # only to download a release that is still a draft
+  contents: read
 concurrency:
   group: windows-e2e-extra-${{ github.sha }}
   cancel-in-progress: true
@@ -11,7 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {part: privacy, os: windows-2025}
+          - {part: stress, os: windows-2025}
+          - {part: stress, os: windows-2022}
     name: ${{ matrix.part }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20

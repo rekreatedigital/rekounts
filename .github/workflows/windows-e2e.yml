@@ -1,7 +1,7 @@
 name: windows-e2e
 on: workflow_dispatch      # has done its work: both jobs green, see run 52206946360
 permissions:
-  contents: write      # only to download a release that is still a draft
+  contents: read
 concurrency:
   group: windows-e2e-release
   cancel-in-progress: true

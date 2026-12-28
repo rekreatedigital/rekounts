@@ -1,7 +1,5 @@
 name: probe
-on:
-  push:
-    branches: [test/windows-e2e-0.5.0]
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:

@@ -3,7 +3,7 @@
 Throwaway check for one release. It presses keys, moves the mouse and changes the clipboard, so it only
 runs on GitHub's throwaway computers.        usage: e2e.py <folder with the downloads> <part>
 """
-import ctypes, difflib, hashlib, http.server, json, os, re, secrets, shutil, sqlite3, subprocess, sys, threading, time, traceback, wave
+import ctypes, difflib, hashlib, http.server, json, os, random, re, secrets, shutil, sqlite3, subprocess, sys, threading, time, traceback, wave
 from ctypes import wintypes as w
 from pathlib import Path
 
@@ -638,6 +638,67 @@ def lost_key():
     step(dictation, "after that, as usual", app, notepad, "physics", PHYSICS, "09171234567")
 
 
+def press(name, seconds):
+    """This key was pressed last and stays down. After half a second it repeats, as on a real keyboard."""
+    end = time.perf_counter() + seconds; again = time.perf_counter() + .5
+    while time.perf_counter() < end:
+        if time.perf_counter() >= again: key(name); again = time.perf_counter() + .033
+        time.sleep(.002)
+
+
+def both(first, lead, seconds, up_first, trail):
+    """Both keys of the hotkey: `lead` seconds apart, then held, then let go `trail` seconds apart. Returns how long both were down, as it really was."""
+    last = "win" if first == "ctrl" else "ctrl"; key(first); press(first, lead); key(last); a = time.perf_counter(); press(last, seconds); key(up_first, False); b = time.perf_counter()
+    time.sleep(trail); key("win" if up_first == "ctrl" else "ctrl", False); return b - a
+
+
+HOLD, DOUBLE, SINGLE = "IDLE HOLD_PENDING IDLE", "IDLE HOLD_PENDING TAP_WAIT HF_ARMING HANDS_FREE STOP_WAIT IDLE", "IDLE HOLD_PENDING TAP_WAIT IDLE"
+
+
+def stress():
+    """The hotkey 95 times in a row, never twice with the same timing, without a word. Every hold and every double tap has to start and end exactly one recording.
+    The same order and the same timing in every run, so that two versions can be compared."""
+    app = new_computer(); begin('reg.exe add "HKCU\\Environment" /v REKOUNTS_LOG_LEVEL /t REG_SZ /d DEBUG /f', 60)      # the app then writes every step of a gesture into its log
+    app.start("standard model"); notepad, = in_use(Notepad); watch.target = notepad; notepad.clear(); copy("before"); had = clipboard(); notepad.focus()
+    def everything(): return "".join(f.read_text(encoding="utf-8", errors="replace") for f in (LOG.with_name(LOG.name + x) for x in (".3", ".2", ".1", "")) if f.exists())      # the app begins a new file at 1 MB
+    r = random.Random(52); some = lambda: r.choice(("ctrl", "win")); plan = [("hold", some(), r.uniform(0, .15), r.uniform(.45, .9) if r.random() < .6 else r.uniform(.9, 2.5), some(), r.uniform(0, .12)) for _ in range(60)]
+    plan += [("hold", first, lead, r.uniform(.6, 1.4), some(), r.uniform(0, .12)) for first in ("win", "ctrl") for lead in (.7, 1.0, 1.0, 1.0, 2.0)]
+    plan += [("double", some(), r.uniform(0, .03), r.uniform(.04, .16), some(), r.uniform(0, .03), r.uniform(.06, .18), r.uniform(.5, 2)) for _ in range(20)] + [("single", some(), r.uniform(0, .03), r.uniform(.04, .16), some(), r.uniform(0, .03)) for _ in range(5)]
+    r.shuffle(plan); rows, start_log, start, done = len(history()), len(everything()), time.time(), []; say(f"----- {len(plan)} times the hotkey")
+    for what, first, lead, seconds, up_first, trail, *more in plan:
+        try:
+            t = time.perf_counter(); held_for = both(first, lead, seconds, up_first, trail); let_go = time.perf_counter() - trail; note = ""
+            if what == "double":
+                time.sleep(more[0]); gap = time.perf_counter() - let_go; tapped = both(first, lead, seconds, up_first, trail); time.sleep(more[1]); at = time.perf_counter(); both(first, lead, seconds, up_first, trail); note = f"second tap after {gap:.2f} s, "
+                late = held_for > .3 or gap + lead > .27; length_ = at + lead - t - lead
+            else: late = what == "single" and held_for > .3; length_ = held_for
+            done.append(({"hold": HOLD, "double": DOUBLE, "single": SINGLE}[what], length_ if what != "single" else None, late, f"{what}: {first} first, the other {lead:.2f} s later, held {held_for:.2f} s, {note}{up_first} let go first"))
+        finally:
+            for n, code in (("win", 0x5B), ("ctrl", 0x11)):
+                if u.GetAsyncKeyState(code) & 0x8000: key(n, False)
+        if what == "single": time.sleep(.4)                                             # the app waits 0.3 s for a second tap
+        time.sleep(r.uniform(.12, 1.2))
+        if len(done) in (30, 60): shot(f"after {len(done)} times")
+    say(f"   all done after {time.time() - start:.0f} s"); time.sleep(12); shot("after all of them"); log = everything()[start_log:]; steps = re.findall(r"gesture: (\w+) -> (\w+)", log)
+    if not check("set-up: the app writes every step of a gesture into its log", steps, log[-300:]): return
+    got, path = [], []
+    for a, b in steps:
+        path += [b] if path else [a, b]
+        if b == "IDLE": got.append(" ".join(path)); path = []
+    if path: got.append(" ".join(path) + " (never came to an end)")
+    sizes = [float(x) for x in re.findall(r"dictation timing audio_s=([\d.]+)", log)]; wanted = [d for d in done if d[1] is not None]; slow = [d[3] for d in done if d[2]]
+    say(f"   {len(sizes)} recordings for {len(wanted)} holds and double taps; asked for and recorded, in seconds: " + ", ".join(f"{a[1]:.2f}/{b:.2f}" for a, b in zip(wanted, sizes)))
+    check("set-up: no tap came out too slow on this computer", not slow, slow or "")
+    wrong = [f"{i}. {d[3]}: {g}" for i, (d, g) in enumerate(zip(done, got), 1) if d[0] != g]
+    check(f"{len(done)} times the hotkey: the app understood each one as what it was", len(got) == len(done) and not wrong, f"{len(got)} understood" + "".join("\n        " + x for x in wrong[:12]))
+    check(f"{len(wanted)} holds and double taps: exactly one recording each", len(sizes) == len(wanted), len(sizes))
+    off = [f"{a[3]}: {a[1]:.2f} s, recorded {b:.2f} s" for a, b in zip(wanted, sizes) if not -.6 < b - a[1] < .3]; check("each recording is as long as the keys were down", len(sizes) == len(wanted) and not off, "; ".join(off[:6]))
+    odd = [x for x in log.splitlines() if re.search(r"WARNING|ERROR|Traceback|dropped a key|healing", x)]; check("the app never had to repair the hotkey, and reports no error", not odd, "\n        ".join(odd[:12]))
+    front = {v[1:] for _, v in watch.since(start, "front") if v[0] != notepad.hwnd}; check("nothing was written, nothing else came to the front, the clipboard is as before", not notepad.text() and len(history()) == rows and not front and clipboard() == had, f"{notepad.text()!r} {front or ''}")
+    check("no key is stuck, the app is still running", app.running() and not held("win") and not held("ctrl"))
+    step(dictation, "after that, as usual", app, notepad, "physics", PHYSICS, "09171234567")
+
+
 CABLE = "CABLE Output (VB-Audio Virtual Cable)"
 
 
@@ -695,7 +756,7 @@ def administrator_part():
     step(dictation, "Notepad", app, notepad, "jfk", JFK, "09171234567"); step(dictation, "web page", app, edge, "physics", PHYSICS, "Old text: keep me! Ñandú 50%")
 
 
-def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part, "nowhere": nowhere, "lost-key": lost_key, "privacy": privacy}[PART]()
+def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part, "nowhere": nowhere, "lost-key": lost_key, "stress": stress, "privacy": privacy}[PART]()
 
 
 try: main()
