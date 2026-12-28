@@ -10,8 +10,8 @@ permissions:
 concurrency: {group: mac-e2e, cancel-in-progress: true}
 jobs:
   dictate:
-    runs-on: macos-15-intel
-    timeout-minutes: 16
+    runs-on: macos-15
+    timeout-minutes: 12
     env:
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_NO_AUTO_UPDATE: "1"

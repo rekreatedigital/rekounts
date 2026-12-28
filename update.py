@@ -7,17 +7,17 @@ import plistlib, struct
 from mac import *
 
 NEW, OLD = next(Path("new").glob("*.dmg")).resolve(), next(Path("old").glob("*.dmg")).resolve()
-END = T0 + 11.5 * 60
+END = T0 + 7 * 60
 PANES = {"Input Monitoring": "Privacy_ListenEvent", "Accessibility": "Privacy_Accessibility", "Microphone": "Privacy_Microphone"}
 PASSWORD = "throwaway-Mac-1"          # of this test machine, which is deleted afterwards
-SHORT = dict(secs=5, expect=("fellow", "americans"))
+SHORT = dict(secs=5, expect=("fellow", "americans"), wait=45)
+ADMIN = "tester"
+SERVICE = {"Input Monitoring": "kTCCServiceListenEvent", "Accessibility": "kTCCServiceAccessibility", "Microphone": "kTCCServiceMicrophone"}
 
 
 def prepare():
-    # Privacy switches ask for the login password. This machine is ours for ten minutes: give it one, and do not ask.
-    sh(f"sudo dscl . -passwd /Users/runner {PASSWORD}"); sh(f"dscl . -authonly runner {PASSWORD}")
-    for r in ("system.preferences", "system.preferences.security", "system.preferences.accessibility", "com.apple.tcc.util.admin"):
-        sh(f"sudo security authorizationdb write {r} allow", show=False)
+    # Privacy switches ask for an administrator. This machine is ours for some minutes: give it one more, with a known password.
+    sh(f"sudo sysadminctl -addUser {ADMIN} -fullName Tester -password {PASSWORD} -admin 2>&1 | tail -n 2"); sh(f"dscl . -authonly {ADMIN} {PASSWORD}")
     subprocess.Popen([sys.executable, "observer.py", str(OUT / "events.log")])
 
 
@@ -60,12 +60,39 @@ def button(name, titles):
             if t in titles: press(e); return t
 
 
-def asked_for_password():
-    for who in ("SecurityAgent", "coreautha", "LocalAuthenticationRemoteService", "System Settings"):
-        for e in everything(who):
-            if attr(e, "AXSubrole") == "AXSecureTextField":
-                shot("password-question"); AX.AXUIElementSetAttributeValue(e, "AXFocused", True); AX.AXUIElementSetAttributeValue(e, "AXValue", PASSWORD); time.sleep(0.3)
-                say(who, "asks for the password; typed it and pressed", button(who, ("Modify Settings", "OK", "Unlock", "Allow", "Continue"))); return True
+def sheet():
+    """The question System Settings is asking right now, if any."""
+    el = app_element("System Settings")
+    for w in (attr(el, "AXWindows") or []) if el is not None else []:
+        for c in attr(w, "AXChildren") or []:
+            if attr(c, "AXRole") == "AXSheet": return c
+
+
+def answer_sheet(tag):
+    s = sheet()
+    if s is None: return False
+    parts = [e for _, e, _ in tree(s)]
+    buttons = {attr(e, "AXTitle"): e for e in parts if attr(e, "AXRole") == "AXButton" and attr(e, "AXTitle")}
+    fields = [e for e in parts if attr(e, "AXRole") == "AXTextField"]; texts = [attr(e, "AXValue") for e in parts if attr(e, "AXRole") == "AXStaticText"]
+    if fields:
+        if not attr(fields[-1], "AXEnabled"): return True          # it is still checking the password
+        for e, v in ((fields[0], ADMIN), (fields[-1], PASSWORD)):
+            AX.AXUIElementSetAttributeValue(e, "AXFocused", True); AX.AXUIElementSetAttributeValue(e, "AXValue", v); time.sleep(0.2)
+        go = next((buttons[b] for b in ("Modify Settings", "OK", "Unlock") if b in buttons), None)
+        say("System Settings asks for an administrator:", texts[1:], "-> typed name and password"); press(go) if go is not None else None
+    else:
+        shot(f"{tag}-sheet"); go = next((b for b in ("Later", "Quit & Reopen", "OK") if b in buttons), None)
+        say("System Settings says:", texts, "| buttons:", list(buttons), "-> pressed", go); press(buttons[go]) if go else None
+    time.sleep(0.8); return True
+
+
+def remembered(which):
+    """What macOS has written down: allowed or not, and for which build."""
+    db = USER_DB if which == "Microphone" else SYS_DB
+    _, out = tcc(db, f"SELECT auth_value||'|'||ifnull(hex(csreq),'') FROM access WHERE client='{BID}' AND service='{SERVICE[which]}'")
+    a, _, req = out.strip().partition("|")
+    if not a: return "nothing"
+    return {"2": "on", "0": "off"}.get(a, a) + (" for THIS build" if req.lower() == requirement()[1].lower() else " for ANOTHER build")
 
 
 def pane(which):
@@ -73,7 +100,9 @@ def pane(which):
     for _ in range(30):
         time.sleep(0.3); el = app_element("System Settings")
         if el is not None and any(attr(e, "AXRole") == "AXStaticText" and attr(e, "AXValue") == which for w in attr(el, "AXWindows") or [] for e in (attr(w, "AXChildren") or [])): break
-    time.sleep(1.2)
+        answer_sheet("late")
+    else: say("System Settings did not turn to", which)
+    time.sleep(0.8)
 
 
 def row(name="Rekounts"):
@@ -89,18 +118,17 @@ def is_on(s): return None if s is None else str(attr(s, "AXValue")) == "1"
 
 
 def switch(which, on, tag):
-    pane(which); _, s = row()
+    pane(which); _, s = row(); want = "on" if on else "off"
     if s is None: shot(f"{tag}-{which}-no-row"); say(which, "-> Rekounts is not in the list"); return None
-    if is_on(s) == on: say(which, "-> is already", "on" if on else "off"); return True
+    if is_on(s) == on: say(which, "-> already looks", want, "| macOS remembers:", remembered(which)); return True
     press(s); t = time.time(); tried = False
-    while time.time() - t < 14:
-        time.sleep(0.5); asked_for_password()
-        sheet = [attr(e, "AXValue") for e in everything("System Settings") if attr(e, "AXRole") == "AXStaticText" and "until it is quit" in str(attr(e, "AXValue"))]
-        if sheet: shot(f"{tag}-{which}-until-quit"); say("System Settings says:", sheet, "-> pressed", button("System Settings", ("Later", "Quit & Reopen")))
-        _, s = row()
-        if is_on(s) == on: say(which, "-> switched", "on" if on else "off", f"after {time.time() - t:.1f} s"); return True
-        if not tried and time.time() - t > 4 and s is not None: tried = True; say("pressing did nothing, clicking with the mouse"); click(s)
-    shot(f"{tag}-{which}-stuck"); dump("System Settings", f"{tag}-{which}-stuck"); say(which, "-> the switch did not move"); return False
+    while time.time() - t < 16:
+        time.sleep(0.4)
+        if answer_sheet(f"{tag}-{which}"): continue
+        now = remembered(which)
+        if now.startswith(want): say(which, "-> switched", want, f"after {time.time() - t:.1f} s | macOS remembers:", now); time.sleep(0.6); answer_sheet(f"{tag}-{which}"); return True
+        if not tried and time.time() - t > 6: tried = True; say("pressing did nothing, clicking with the mouse"); click(row()[1])
+    shot(f"{tag}-{which}-stuck"); dump("System Settings", f"{tag}-{which}-stuck"); say(which, "-> the switch did not move | macOS remembers:", remembered(which)); return False
 
 
 def state():
@@ -137,7 +165,7 @@ def by_hand(tag):
 
 
 def all_allowed(what):
-    s = state(); return check(what, isinstance(s, str) or all(v == "Allowed" for v in s.values()), s)
+    s = state(); say("macOS remembers:", {n: remembered(n) for n in PANES}); return check(what, isinstance(s, str) or all(v == "Allowed" for v in s.values()), s)
 
 
 # --- the story ------------------------------------------------------------------------------------
@@ -151,12 +179,12 @@ def old_version_allowed_by_hand():
 def replaced_by_the_new_one():
     quit_app(); install(NEW, "new"); grants("after replacing:"); launch(); shot("replaced"); question("replaced")
     say("after the update Rekounts says:", state())
-    for which in PANES: pane(which); say("System Settings,", which, "-> Rekounts is shown as on:", is_on(row()[1]))
-    dictate("right-after-the-update", wait=8, nothing=True, **SHORT)
+    for which in PANES: pane(which); say("System Settings,", which, "-> Rekounts is shown as on:", is_on(row()[1]), "| macOS remembers:", remembered(which))
+    shot("replaced-settings")
 
 
 def way_1_off_and_on():
-    for which in PANES: switch(which, False, "way1"); switch(which, True, "way1"); time.sleep(1); say("Rekounts says:", state())
+    for which in PANES: switch(which, False, "way1"); switch(which, True, "way1"); time.sleep(1); shot(f"way1-{which}"); say("Rekounts says:", state())
     grants("after off and on:"); quit_app(); launch(); all_allowed("way 1: switching off and on again is enough"); question("way1")
     dictate("way1-off-and-on", **SHORT)
 
@@ -175,8 +203,11 @@ def way_3_minus():
     for which in ("Input Monitoring", "Accessibility"):
         pane(which); t, _ = row()
         if t is None: say("no row"); continue
-        click(t); time.sleep(0.7); shot(f"way3-{which}-selected"); say("pressed", button("System Settings", ("Remove",))); time.sleep(1.5); asked_for_password(); time.sleep(1)
-        say(which, "-> still in the list:", row()[0] is not None)
+        click(t); time.sleep(0.7); shot(f"way3-{which}-selected"); say("pressed", button("System Settings", ("Remove",)))
+        for _ in range(12):
+            time.sleep(0.5)
+            if not answer_sheet(f"way3-{which}") and row()[0] is None: break
+        say(which, "-> still in the list:", row()[0] is not None, "| macOS remembers:", remembered(which))
     grants("after removing:"); by_hand("way3"); quit_app(); launch(); all_allowed("way 3: remove with minus, then Allow... in Rekounts, is enough")
 
 
@@ -214,7 +245,8 @@ def after_the_paste():
     sh(f"tail -n 25 {OUT}/events.log; pgrep -x Rekounts")
 
 
-for s in (machine, microphone, prepare, old_version_allowed_by_hand, after_the_paste, replaced_by_the_new_one, way_1_off_and_on, way_2_only_allow, way_3_minus, lasting_name):
-    if time.time() < END: step(s)
-    else: results.append((False, f"{s.__name__} not reached in time", ""))
-finish()
+if __name__ == "__main__":
+    for s in (machine, microphone, prepare, old_version_allowed_by_hand, after_the_paste, replaced_by_the_new_one, way_1_off_and_on, way_3_minus, lasting_name, way_2_only_allow):
+        if time.time() < END: step(s)
+        else: results.append((False, f"{s.__name__} not reached in time", ""))
+    finish()

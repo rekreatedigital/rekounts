@@ -318,15 +318,26 @@ def fill_clipboard(text):
     pb.writeObjects_([item])
 
 
-def dictate(name, wait=150, secs=0, expect=("ask", "country", "fellow", "americans"), nothing=False):
+def tap(): hotkey_down(); time.sleep(0.08); hotkey_up()
+
+
+def dictate(name, wait=150, secs=0, expect=("ask", "country", "fellow", "americans"), nothing=False, times=1, hands_free=False):
+    """Speak into the virtual microphone and see what arrives in TextEdit."""
     doc = OUT / f"{name}.txt"; doc.write_text("")
     sh(["open", "-a", "TextEdit", str(doc)]); time.sleep(3)
     say("in front:", front(), "| the document says:", repr(textedit_text()))
     fill_clipboard(f"my own clipboard, before {name}"); before = clipboard()
-    at = log_size(); hotkey_down(); t = time.time(); time.sleep(1.0)
-    say("keys held (control, command):", held())
-    p = subprocess.Popen(["afplay", *(["-t", str(secs)] if secs else []), str(CLIP)]); time.sleep(min(5, (secs or 11) - 2)); shot(f"{name}-speaking"); say("still held:", held()); p.wait(); time.sleep(0.4)
-    say(f"releasing after {time.time() - t:.1f} s; held until now:", held()); hotkey_up(); t = time.time(); text = ""; time.sleep(0.15); say("just after letting go:", held())
+    at = log_size()
+    if hands_free: tap(); time.sleep(0.05); tap()
+    else: hotkey_down()
+    t = time.time(); time.sleep(1.0); say("keys held (control, command):", held())
+    for i in range(times):
+        p = subprocess.Popen(["afplay", *(["-t", str(secs)] if secs else []), str(CLIP)])
+        if i == 0: time.sleep(min(5, (secs or 11) - 2)); shot(f"{name}-speaking")
+        say("still held:", held()); p.wait()
+    time.sleep(0.4); say(f"{'tapping to stop' if hands_free else 'releasing'} after {time.time() - t:.1f} s; held until now:", held())
+    tap() if hands_free else hotkey_up()
+    t = time.time(); text = ""; time.sleep(0.15); say("just after letting go:", held())
     while time.time() - t < wait:
         text = textedit_text() or ""
         if text.strip(): break
@@ -336,8 +347,8 @@ def dictate(name, wait=150, secs=0, expect=("ask", "country", "fellow", "america
     show_log(log_from(at)); say("TextEdit now says:", repr(text)); (OUT / f"{name}-arrived.txt").write_text(text or "")
     w = words(text); after = clipboard()
     if nothing: return check(f"{name}: nothing arrives, as expected without permissions", not text, repr(text))
-    check(f"{name}: the spoken words arrive in TextEdit", all(x in w for x in expect), f"{took:.1f} s after release: {text!r}")
-    check(f"{name}: the clipboard is what it was before", before == after and before, f"{before} -> {after}")
+    check(f"{name}: the spoken words arrive in TextEdit", all(x in w for x in expect) and w.count("fellow") == times, f"{took:.1f} s after release: {text!r}")
+    check(f"{name}: the clipboard is what it was before", before == after and before, f"{len(before)} kinds of content, same bytes: {before == after}")
     say("keys some seconds after the paste:", held(), "flags:", hex(Quartz.CGEventSourceFlagsState(HID)), hex(Quartz.CGEventSourceFlagsState(0)), "pbpaste:", sh(["pbpaste"], show=False)[1][:80])
     return text
 
