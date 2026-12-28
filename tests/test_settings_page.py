@@ -348,13 +348,24 @@ def test_settings_offers_no_insertion_mode_control(page):
         assert "keystroke" not in values
 
 
+@pytest.mark.parametrize("name", ["my/own/model", "retired-model"])
+def test_custom_or_unknown_model_does_not_select_nano(app, cfg, history, monkeypatch, name):
+    monkeypatch.setattr("rekounts.ui.settings_page.microphone_options", list)
+    cfg.set("model", name)
+    page = SettingsPage(cfg, history, on_saved=lambda: None)
+    assert page.model.currentData() != "cohere-nano"
+    page.model.setCurrentIndex(page.model.findData("cohere-nano"))
+    assert cfg.get("model") == "cohere-nano"
+    page.deleteLater()
+
+
 def test_model_dropdown_offers_exactly_the_published_models(page):
     # The dropdown must only offer models the release-host manifest can serve;
     # distil-large-v3 / large-v3-turbo rejoin it once their files are published.
+    from rekounts import models
     values = {page.model.itemData(i) for i in range(page.model.count())}
-    assert {"base", "small", "medium"} <= values
-    assert "distil-large-v3" not in values
-    assert "large-v3-turbo" not in values
+    assert values == {"cohere-nano", "base", "small", "medium"}
+    assert values <= set(models.MANIFEST)
 
 
 def test_processing_device_persists(page, cfg):
@@ -750,3 +761,21 @@ def test_opening_the_log_folder_creates_it_if_logging_never_could(page,
 
     assert opened == [str(paths.logs_dir())]
     assert paths.logs_dir().is_dir()
+
+
+def test_tray_language_change_can_be_reversed_in_settings(page, cfg):
+    from types import CellType, CodeType, FunctionType, SimpleNamespace
+    from rekounts import __main__ as main
+
+    code = next(c for c in main._run.__code__.co_consts
+                if isinstance(c, CodeType) and c.co_name == "language_changed")
+    state = dict(cfg=cfg, settings_page=page, QtCore=QtCore,
+                 bridge=SimpleNamespace(notify=SimpleNamespace(emit=lambda _: None)),
+                 apply_model=lambda: False)
+    change = FunctionType(code, vars(main),
+                          closure=tuple(CellType(state[k]) for k in code.co_freevars))
+    change("tl")
+    assert page.language.currentData() == "tl"
+    assert not page._apply_timer.isActive()
+    page.language.setCurrentIndex(page.language.findData("en"))
+    assert cfg.get("language") == "en"

@@ -218,6 +218,17 @@ jobs:
           --audio-file "$GITHUB_WORKSPACE/build/mac-smoke-jfk.flac"
           --report "$GITHUB_WORKSPACE/build/macos-dictation-smoke.json"
 
+      - name: Fetch the Nano speech model
+        # From our own release host, exactly as a user's computer does it.
+        run: python -c "from rekounts.models import ensure_model; ensure_model('cohere-nano')"
+
+      - name: Long-dictation smoke check with the Nano engine (bundled)
+        run: >-
+          dist/Rekounts.app/Contents/MacOS/Rekounts --dictation-smoke-test
+          --model-dir "$APPDATA/Rekounts/models/cohere-nano"
+          --audio-file "$GITHUB_WORKSPACE/build/mac-smoke-jfk.flac"
+          --report "$GITHUB_WORKSPACE/build/macos-nano-dictation-smoke.json"
+
       - name: Build and verify a drag-to-Applications preview disk image
         run: python -m tools.package_macos_preview
 

@@ -102,11 +102,14 @@ def test_show_page_checks_the_matching_nav_button(hub):
         assert hub._nav_group.button(i).isChecked()
 
 
-def test_dictionary_page_states_that_words_influence_recognition(hub):
+def test_dictionary_page_states_what_a_word_does_with_each_model(hub):
+    # A word alone is a hint the Whisper models listen for. Nano has no such
+    # input: there only "Sounds like" has an effect, and people must be told.
     page = hub.pages[2][1]
     hints = [w.text() for w in page.findChildren(QtWidgets.QLabel)
              if w.property("role") == "hint"]
-    assert any("recognizer" in h for h in hints), hints
+    assert any("Sounds like" in h and "Nano needs it" in h
+               and "listen for the word" in h for h in hints), hints
 
 
 def test_settings_changes_reach_the_shared_config(hub):

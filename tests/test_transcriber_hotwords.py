@@ -215,3 +215,16 @@ def test_cuda_probe_subprocess_is_offline_only_too():
     assert "local_files_only=True" in code
     # No except-branch reload: the probe must not be able to download either.
     assert "except" not in code
+
+
+@pytest.mark.parametrize("device", ["cpu", "auto"])
+def test_missing_local_tokenizer_never_reaches_whisper(tmp_path, monkeypatch, device):
+    from rekounts import transcriber
+
+    def forbidden(*args):
+        pytest.fail("Whisper would fetch its missing tokenizer from the hub")
+
+    monkeypatch.setattr(transcriber, "_cuda_loads_safely", forbidden)
+    monkeypatch.setattr(transcriber, "load_model_offline_first", forbidden)
+    with pytest.raises(FileNotFoundError, match="tokenizer.json"):
+        transcriber.Transcriber(str(tmp_path), device)

@@ -14,10 +14,14 @@ dictation.
 - **General** — the dictation hotkey (click the box and press the combo you
   want; combos the app cannot listen for are rejected rather than saved, and a
   **Reset** button puts it back to `Ctrl+Win`); language (Auto / English /
-  Tagalog); the speech model — `small` (default, balanced, ~486 MB), `base`
-  (fastest, ~148 MB), `medium` (most accurate offered, ~1.5 GB) — each size
+  Tagalog); the speech model — **Nano** (best for English, ~489 MB), `small`
+  (default, knows every language, ~486 MB), `base` (~148 MB, for old machines),
+  `medium` (~1.5 GB, better at Tagalog, slower) — each
   downloads once, the first time you pick it, from this project's own release
-  host (see the **Accuracy guide** below for how to choose). A **Processing**
+  host (see the **[Accuracy guide](accuracy.md)** for how to choose). Nano is
+  only ever used for English: with Tagalog or Auto-detect selected, `small`
+  takes over by itself, and changing the language brings the right one in. A
+  **Processing**
   row (`CPU` / `Auto`) appears only when this run could actually use a GPU —
   that is, from source on Windows or Linux. The installed app is a CPU-only
   build and macOS has no CUDA at all, so there the row is simply not shown

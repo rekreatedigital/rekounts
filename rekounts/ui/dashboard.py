@@ -368,10 +368,10 @@ class DictionaryPage(QtWidgets.QWidget):
         title.setProperty("role", "page-title")
         root.addWidget(title)
         hint = QtWidgets.QLabel(
-            "Teach Rekounts names and jargon it keeps mishearing. "
-            "The optional “sounds-like” spelling helps it recognize them. "
-            "These words are passed to the recognizer as context, so they "
-            "influence what it hears — they take effect on your next dictation.")
+            "Teach Rekounts names and jargon it keeps getting wrong. Under "
+            "“Sounds like”, put what it writes instead, and that is corrected "
+            "from your next dictation on. Nano needs it; the other models also "
+            "listen for the word itself.")
         hint.setWordWrap(True)
         hint.setProperty("role", "hint")
         root.addWidget(hint)

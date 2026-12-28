@@ -15,7 +15,7 @@ from rekounts.controller import AppController
 from rekounts.hotkey_manager import HotkeyManager, hotkey_warning
 from rekounts.text_cleaner import TextCleaner
 from rekounts.text_inserter import TextInserter
-from rekounts.transcriber import Transcriber
+from rekounts.transcriber import engine_class
 
 # NOTE: PySide6 and the ui.* modules (which import PySide6) are intentionally
 # NOT imported at module top. Importing PySide6 loads Qt's bundled runtime
@@ -305,20 +305,45 @@ def make_model_progress_reporter(notify):
     return on_progress, (lambda: state["announced"] is not None)
 
 
-def pick_installed_fallback(requested, default, is_installed=None, known=None):
+def pick_installed_fallback(requested, default, is_installed=None, known=None,
+                            language="auto"):
     """A model whose download just failed is useless, but one already on disk
-    keeps the app alive: prefer the default, then any other installed model.
-    Returns None when nothing is installed — a true first run, where dying
-    with the startup error dialog is the honest outcome.
+    keeps the app alive: prefer the default, then any other installed model
+    that knows the language. Returns None when nothing is installed — a true
+    first run, where dying with the startup error dialog is the honest outcome.
     """
     if is_installed is None:
         is_installed = models.is_installed
     if known is None:
         known = list(models.MANIFEST)
     for candidate in [default] + [k for k in known if k != default]:
-        if candidate != requested and is_installed(candidate):
+        if (candidate != requested and is_installed(candidate)
+                and models.model_for(candidate, language) == candidate):
             return candidate
     return None
+
+
+def wanted_model(cfg):
+    """(model, device) the settings call for right now. The language decides
+    too: a model that does not know it hands over to one that does."""
+    return (models.model_for(cfg.get("model"), cfg.get("language")),
+            cfg.get("device"))
+
+
+def load_native_libraries():
+    """Load both speech engines' libraries, whichever one is in use.
+
+    Qt brings its own copy of the C++ and OpenMP runtimes, and an engine library
+    that arrives after it can fail to load or crash the process. The other engine
+    may be picked in Settings at any time, long after Qt is up, so both go first.
+    """
+    try:
+        import onnxruntime  # noqa: F401
+        from faster_whisper import vad  # noqa: F401  (brings ctranslate2 along)
+    except (ImportError, OSError):
+        # Loading a model will say so where the user can see it. Dying here,
+        # before there is a window, would look like an app that does nothing.
+        log.exception("a speech library does not load on this computer")
 
 
 class PendingApplies:
@@ -880,10 +905,13 @@ def _run():
     def filter_provider():
         return cfg.get("filter_hallucinations")
 
+    def clean_provider():
+        return cfg.get("strip_fillers")
+
     # Filled in as the UI comes up; see PendingApplies.
     pending = PendingApplies()
 
-    def build_transcriber(name, device, notify=None):
+    def build_transcriber(name, device, notify=None, generation=None):
         """Make sure the model is on disk, then load it from that directory.
 
         Delivery happens HERE, before the model is handed to faster-whisper: the
@@ -900,39 +928,71 @@ def _run():
             # A config naming a model we cannot serve (hand-edited, or one that
             # left the manifest) must not be a dead app — fall back to the
             # default and say so.
-            loaded = DEFAULTS["model"]
+            loaded = pick_installed_fallback(
+                name, DEFAULTS["model"], language=cfg.get("language")) or DEFAULTS["model"]
             log.warning("model %r is not available; falling back to %r",
                         name, loaded)
             notify("Model %r is not available — using %s instead." % (name, loaded))
             model_dir = models.ensure_model(loaded, on_progress=on_progress)
-        except RuntimeError as e:
+        except (RuntimeError, OSError) as e:
             # A failed download (offline, unreachable host, missing release
             # asset) must not be a dead app when a model already sits on disk —
             # run with what we have and say so. ensure_model on an installed
             # model touches no network, so this retry cannot fail the same way.
-            loaded = pick_installed_fallback(name, DEFAULTS["model"])
+            loaded = pick_installed_fallback(name, DEFAULTS["model"],
+                                             language=cfg.get("language"))
             if loaded is None:
                 raise
             log.warning("could not fetch model %r (%s); using installed %r",
                         name, e, loaded)
             notify("Couldn't download %s — using installed %s instead." % (name, loaded))
             model_dir = models.ensure_model(loaded, on_progress=on_progress)
+        if generation is not None:
+            # A download may outlive several more switches. Check again
+            # before allocating a model, without holding the old one alive.
+            if not reload_gate.is_current(generation):
+                return None
+            if controller.transcriber.model_sig == (loaded, device):
+                return controller.transcriber
         if did_fetch():
             # Name the model actually loaded, which is not `name` on the
             # fallback path above.
             notify("Speech model ready (%s)." % loaded)
-        t = Transcriber(str(model_dir), device, cfg.get("language"),
-                        beam_size=cfg.get("beam_size"))
+        try:
+            t = engine_class(loaded)(str(model_dir), device, cfg.get("language"),
+                                     beam_size=cfg.get("beam_size"))
+        except Exception:
+            # The native loader can reject files that passed the quick disk
+            # checks. A live reload already has a working engine to keep.
+            if generation is not None:
+                raise
+            fallback = pick_installed_fallback(
+                loaded, DEFAULTS["model"], language=cfg.get("language"))
+            if fallback is None:
+                raise
+            log.exception("model %r failed to load; using %r", loaded, fallback)
+            notify("Couldn't load %s. Using installed %s instead." % (loaded, fallback))
+            loaded = fallback
+            model_dir = models.ensure_model(loaded, on_progress=on_progress)
+            t = engine_class(loaded)(str(model_dir), device, cfg.get("language"),
+                                     beam_size=cfg.get("beam_size"))
+        t.model_sig = (loaded, device)
         _attach_provider(t, "hotwords_provider", hotwords_provider)
         # Re-attached on EVERY build, so a transcriber swapped in by a model
         # reload inherits the same live view of the config as the one it
         # replaces — there is no window in which it can run on captured values.
-        _attach_provider(t, "language_provider", language_provider)
+        # Nano remains the English engine until Whisper actually takes over,
+        # including for a recording in progress when the language changed.
+        _attach_provider(t, "language_provider",
+                         (lambda: "en") if models.engine(loaded) == "nano" else language_provider)
         _attach_provider(t, "beam_size_provider", beam_size_provider)
         # The phantom-tail strip reads the SAME "Ignore phantom phrases" switch
         # as the whole-clip filter in the controller, so turning it off turns
         # off all of it.
         _attach_provider(t, "filter_provider", filter_provider)
+        # Nano leaves hesitations out while it writes, so it follows the same
+        # switch as the cleaner's own filler removal.
+        _attach_provider(t, "clean_provider", clean_provider)
         return t
 
     def build_cleaner():
@@ -946,11 +1006,12 @@ def _run():
     # 1) Fetch (if needed) and load the model FIRST, before any Qt import (see
     # note above). Progress goes to the log live and to the notice buffer for
     # replay once the tray exists.
-    transcriber = build_transcriber(cfg.get("model"), cfg.get("device"),
-                                    notify=notices.deliver)
-    # Only the model name and device require a reload; language and beam_size are
-    # read per transcribe() call, so live-apply just sets those attributes.
-    current_model_sig = (cfg.get("model"), cfg.get("device"))
+    load_native_libraries()
+    # Only another model or device requires a reload; beam_size, and a language
+    # the loaded model knows, are read per transcribe() call.
+    current_model_sig = wanted_model(cfg)
+    transcriber = build_transcriber(*current_model_sig, notify=notices.deliver)
+    current_model_sig = transcriber.model_sig
     # The hotkey value the live listener is currently built for. apply_settings
     # rebuilds the listener ONLY when this actually changes — rebuilding it on
     # every Save would hand a fresh IDLE gesture to a recording already in
@@ -1119,6 +1180,10 @@ def _run():
         filter_hallucinations=cfg.get("filter_hallucinations"),
         on_recording_ended=on_recording_ended,
     )
+    # The controller owns the model now. This function runs as long as the app
+    # does, so its own reference would keep the first model in memory - 0.3 to
+    # 0.7 GB - for the rest of the session after another one has replaced it.
+    del transcriber
     # Pill buttons: ✕ discards the recording, ✓ finishes it. Both controller
     # entry points are thread-safe and no-op outside the RECORDING state.
     overlay.on_cancel = controller.cancel_recording
@@ -1200,7 +1265,7 @@ def _run():
     def apply_settings():
         """Live-apply saved settings in-process — no restart, so there is no
         single-instance race and no lost dictation."""
-        nonlocal hotkeys, current_model_sig, current_hotkey, current_microphone
+        nonlocal hotkeys, current_hotkey, current_microphone
 
         # Hotkey: rebuild the global listener ONLY when the hotkey itself
         # changed. Any other Save (a toggle, the model, the mic) must leave the
@@ -1271,60 +1336,91 @@ def _run():
         # re-enable us over a disable the user made in Task Manager, so it is
         # deliberately NOT reapplied here.
 
-        # Model: reload on a background thread only if name/device changed.
-        new_sig = (cfg.get("model"), cfg.get("device"))
-        if new_sig != current_model_sig:
-            running = current_model_sig[0] if current_model_sig else None
-            current_model_sig = new_sig
-            # Claim the generation NOW, on the UI thread, so the ordering of
-            # rapid Saves is the ordering the user made them in.
-            generation = reload_gate.begin()
-            # The one genuinely multi-second window in the app. Dictation keeps
-            # working on the old model throughout — that is a deliberate design
-            # win, not a bug — but until now the ONLY sign of it was a toast, so
-            # with notifications off the user got old-model output with nothing
-            # on screen to explain why. The pill and the Hub say so regardless.
-            pending.set("model", _model_loading_text(new_sig[0], running))
-            bridge.notify.emit("Loading model…")
-
-            def reload_model(sig=new_sig, generation=generation):
-                nonlocal current_model_sig
-                name, device = sig
-                try:
-                    # The tray exists by now, so download/copy progress for a
-                    # newly chosen model is reported live rather than buffered.
-                    new_trans = build_transcriber(
-                        name, device, notify=bridge.notify.emit)
-                    new_trans.warm_up()
-                except Exception as e:
-                    log.exception("model reload failed")
-                    if reload_gate.is_current(generation):
-                        # Nothing was installed, so the recorded signature is a
-                        # lie — clear it or a Save back to the previous model
-                        # would look like "no change" and never reload.
-                        current_model_sig = None
-                        pending.clear("model")
-                        bridge.notify.emit("Model reload failed: %s" % e)
-                    return
-
-                def install():
-                    controller.transcriber = new_trans
-
-                if reload_gate.commit(generation, install):
-                    # Only the winning generation clears the indicator: a
-                    # superseded reload finishing must not tell the user the
-                    # NEWER one it was replaced by has landed.
-                    pending.clear("model")
-                    bridge.notify.emit("Model ready (%s)." % name)
-                else:
-                    # A newer Save superseded this one while it was loading.
-                    # Installing now would leave the app running a model the
-                    # config no longer names.
-                    log.info("discarding superseded model reload (%s)", name)
-
-            run_async(reload_model)
-        else:
+        if not apply_model():
             bridge.notify.emit("Settings applied.")
+
+    def apply_model():
+        """Reload on a background thread, but only if the settings now call for
+        another model or device. Returns whether a reload was started."""
+        nonlocal current_model_sig
+        new_sig = wanted_model(cfg)
+        if new_sig == current_model_sig:
+            return False
+        # Claim the generation NOW, on the UI thread, so the ordering of
+        # rapid Saves is the ordering the user made them in.
+        generation = reload_gate.begin()
+        running = controller.transcriber.model_sig[0]
+        current_model_sig = new_sig
+        if controller.transcriber.model_sig == new_sig:
+            pending.clear("model")
+            return False
+        # The one genuinely multi-second window in the app. Dictation keeps
+        # working on the old model throughout — that is a deliberate design
+        # win, not a bug — but until now the ONLY sign of it was a toast, so
+        # with notifications off the user got old-model output with nothing
+        # on screen to explain why. The pill and the Hub say so regardless.
+        pending.set("model", _model_loading_text(new_sig[0], running))
+        bridge.notify.emit("Loading model…")
+
+        def reload_model(sig=new_sig, generation=generation):
+            if not reload_gate.is_current(generation):
+                return
+            name, device = sig
+            try:
+                # The tray exists by now, so download/copy progress for a
+                # newly chosen model is reported live rather than buffered.
+                new_trans = build_transcriber(
+                    name, device, notify=bridge.notify.emit, generation=generation)
+                if new_trans is None:
+                    return
+                if new_trans is not controller.transcriber:
+                    new_trans.warm_up()
+            except Exception as e:
+                log.exception("model reload failed")
+
+                def failed(error=str(e)):
+                    nonlocal current_model_sig
+                    # Nothing was installed, so the recorded signature is a
+                    # lie — clear it or a Save back to the previous model
+                    # would look like "no change" and never reload.
+                    current_model_sig = None
+                    active = controller.transcriber.model_sig[0]
+                    if models.model_for(active, cfg.get("language")) != active:
+                        pending.set("model", "No model for this language. Nano keeps writing English.")
+                    else:
+                        pending.clear("model")
+                    bridge.notify.emit("Model reload failed: %s" % error)
+
+                reload_gate.commit(generation, failed)
+                return
+
+            def install():
+                nonlocal current_model_sig
+                # The requested Whisper model can stay the same across a
+                # language change even when its offline fallback no longer fits.
+                loaded = new_trans.model_sig[0]
+                if models.model_for(loaded, cfg.get("language")) != loaded:
+                    current_model_sig = None
+                    pending.clear("model")
+                    bridge.notify.emit("No installed model knows this language.")
+                    return
+                controller.transcriber = new_trans
+                current_model_sig = new_trans.model_sig
+
+                # Only the winning generation clears the indicator: a
+                # superseded reload finishing must not tell the user the
+                # NEWER one it was replaced by has landed.
+                pending.clear("model")
+                bridge.notify.emit("Model ready (%s)." % new_trans.model_sig[0])
+
+            if not reload_gate.commit(generation, install):
+                # A newer Save superseded this one while it was loading.
+                # Installing now would leave the app running a model the
+                # config no longer names.
+                log.info("discarding superseded model reload (%s)", name)
+
+        run_async(reload_model)
+        return True
 
     # The Hub (feat/unified-hub) folds Settings INTO the Dashboard:
     #   Dashboard(config, history, on_settings_saved=...) plus .open_settings().
@@ -1387,10 +1483,18 @@ def _run():
     def language_changed(code):
         cfg.set("language", code)
         cfg.save()
+        # A tray change must also move the Hub selection, otherwise choosing
+        # the previous language there emits no change and cannot switch back.
+        language_box = getattr(settings_page, "language", None)
+        if language_box is not None:
+            with QtCore.QSignalBlocker(language_box):
+                language_box.setCurrentIndex(language_box.findData(code))
         # Nothing to push: the transcriber reads the language from config on
         # every transcribe() call, so this is already in effect — including for
-        # a replacement transcriber a model reload installs later.
-        bridge.notify.emit("Language changed — applies to the next dictation.")
+        # a replacement transcriber a model reload installs later. Only a
+        # language the loaded model does not know needs another model first.
+        if not apply_model():
+            bridge.notify.emit("Language changed — applies to the next dictation.")
 
     permissions_dialog = None
     if sys.platform == "darwin":
@@ -1451,7 +1555,7 @@ def _run():
     app.aboutToQuit.connect(cleanup)
 
     log.info("Rekounts started (device=%s, hotkey=%s)",
-             transcriber.device, cfg.get("hotkey"))
+             controller.transcriber.device, cfg.get("hotkey"))
     # tray.notify enforces the notifications switch itself now.
     tray.notify("Rekounts is running. Hold or double-tap %s to dictate."
                 % _pretty_hotkey(cfg))

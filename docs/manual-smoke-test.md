@@ -70,6 +70,24 @@ to dictate."** (First launch is slower while the speech model loads.)
 - [ ] Click into a different window mid-dictation → text is not dumped into the
       wrong app; the entry is still saved in the Hub.
 
+## The Nano model (Settings → Model → "Nano — best for English")
+
+- [ ] Choose it while the app is running, with the language on English. → Toast
+      "Loading model…", then the download (489 MB). Dictation keeps working with
+      the old model meanwhile, and uses Nano after "Model ready".
+- [ ] Talk for a minute **without pausing**, then stop. → The text arrives in
+      about a second. Read it back around every 20 seconds of speech: no missing
+      or doubled words, no full stop in the middle of a sentence.
+- [ ] Say the same sentence twice in a row. → Both are there.
+- [ ] Pause for ten seconds in the middle of a dictation, and click the mouse or
+      type during the pause. → Nothing is invented for the pause.
+- [ ] Say one sentence very softly between two normal ones. → It is not skipped.
+- [ ] Repeat "Dictate short one-liners" and "Stay silent" from the section above.
+- [ ] Switch the language to Tagalog or Auto-detect, dictate, and switch back to
+      English. → Both work; the first one uses `small` (see `rekounts.log`).
+- [ ] Task Manager: about 0.8 GB for Rekounts with Nano, about 0.5 GB again after
+      choosing `small`.
+
 ## Text insertion in Windows 11 Notepad
 
 **This section cannot be replaced by the test suite.** The unit tests drive a

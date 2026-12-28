@@ -9,6 +9,45 @@ there.
 
 ## [Unreleased]
 
+### Nano: a faster model that mishears less, for English
+
+- **New under Settings → Model: Nano.** On 42 minutes of Filipino-accented
+  English it got 4.6 words in 100 wrong, where `small` got 6.2. It runs on your
+  own computer like every other model and is 3 to 7 times faster.
+- **Long dictations no longer mean a long wait.** Nano prepares your text every
+  20 seconds while you talk, whether or not you pause. On a Ryzen 7 7800X3D,
+  from the moment you stop:
+
+  | You talked for | `small` | Nano |
+  | --- | --- | --- |
+  | 5 seconds | 1.5 s | 0.2 s |
+  | 30 seconds | 4.2 s | 0.6 s |
+  | 1 minute | 7.0 s | 1.3 s |
+  | 1½ minutes | 6.6 s | 0.5 s |
+  | 30 minutes | not measured | 0.4 s |
+
+- **English only.** With Tagalog or Auto-detect selected, `small` takes over by
+  itself, and Nano comes back when you return to English.
+- It is a 489 MB download and needs about 0.35 GB more memory than `small`.
+- Dictionary words need their "Sounds like" with this model. The Dictionary page
+  says so now.
+- `small` is still the default. Nothing changes until you pick Nano.
+
+### Changing the model or the language
+
+- Rekounts says which model it really uses. When a new model could not be
+  downloaded, it announced that one as ready while another was in use.
+- Changing it several times in a row ends with your last choice, without loading
+  the ones in between, and no longer keeps the old model in memory until you
+  restart.
+- A language picked in the tray now shows in Settings too. Before, picking the
+  previous one there did nothing.
+- If the chosen model is damaged or cannot be reached when Rekounts starts, it
+  uses another one that is installed, and tells you.
+- A custom Whisper folder without its `tokenizer.json` is refused. The speech
+  library would have fetched that file from huggingface.co, and this app only
+  downloads from its own release page.
+
 ### Typos that Rekounts made by itself
 
 Not every typo was a mishearing. The cleanup step that runs after the speech

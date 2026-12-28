@@ -45,6 +45,9 @@ using an Actions artifact. There is no completed hardware run recorded here yet.
 - [ ] Record conflicts with macOS Dictation shortcuts or Secure Keyboard Entry.
       Fn/Globe alone is not a supported hotkey.
 - [ ] After sleep/wake, the hotkey and microphone still work.
+- [ ] Settings → Model → Nano, language English: talk for a minute without
+      pausing. Record the wait after stopping, the chip, and the app's memory in
+      Activity Monitor. CI runs this model on both chips but never by voice.
 
 ## Insertion and clipboard
 

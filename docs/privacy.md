@@ -38,7 +38,7 @@ Everything lives in `%APPDATA%\Rekounts` (on macOS:
 | `logs\rekounts.log` | A rotating diagnostic log (max 1 MB, 3 backups). It records startup, model loading, errors, and audio *durations* — **not** your transcripts. |
 | `logs\rekounts-crash.log` | Empty unless the app has crashed hard enough to take the whole process down. It holds the native stack trace of that crash and nothing else — no text, no audio, no settings. Delete it whenever you like. |
 | `scratchpad.json` | **Your Scratchpad note**, saved automatically. See [The Scratchpad](#the-scratchpad) below — this one holds text you wrote or dictated, and it is not covered by the dictation-history switch. |
-| `models\<name>\` | The downloaded speech model (~148 MB for `base`, ~486 MB for `small`, ~1.5 GB for `medium`). Four plain files per model — delete a folder to reclaim the space; it is re-downloaded only if you select that model again. |
+| `models\<name>\` | The downloaded speech model (~148 MB for `base`, ~486 MB for `small`, ~489 MB for `cohere-nano`, ~1.5 GB for `medium`). Four plain files per model — delete a folder to reclaim the space; it is re-downloaded only if you select that model again. |
 
 A few things live outside that folder, and all of them belong to the *program*
 rather than to your data:

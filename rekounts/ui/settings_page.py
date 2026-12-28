@@ -441,9 +441,10 @@ class SettingsPage(QtWidgets.QWidget):
     # into one live-apply. Persistence is never delayed, only the callback.
     APPLY_DELAY_MS = 250
 
-    _MODEL_HINT = ("Bigger models are more accurate and slower — Small is a good "
-                   "all-round default. A model downloads once, the first time "
-                   "you pick it, and you can keep dictating while it loads.")
+    _MODEL_HINT = ("Nano makes the fewest mistakes in English; Small takes over "
+                   "for other languages and Auto-detect. A model downloads once, "
+                   "the first time you pick it, and you can keep dictating while "
+                   "it loads.")
     test_done = QtCore.Signal(str)
     # Pending-apply text, emitted so set_status() is safe to call from the
     # worker thread a model reload finishes on.
@@ -640,11 +641,16 @@ class SettingsPage(QtWidgets.QWidget):
         # are published to the release-host manifest (rekounts/models.py) —
         # offering a model the host can't serve is a dead dropdown entry.
         self.model = self._combo(
-            [("Base — fastest, least accurate", "base"),
+            [("Nano — best for English", "cohere-nano"),
+             ("Base — fastest, least accurate", "base"),
              ("Small — balanced (recommended)", "small"),
              ("Medium — more accurate, slower", "medium")],
             self.config.get("model"),
             self._model_changed)
+        if self.model.findData(self.config.get("model")) < 0:
+            self.model.setPlaceholderText("From config.json")
+            with QtCore.QSignalBlocker(self.model):
+                self.model.setCurrentIndex(-1)
         self.model_row = sec.add(SettingsRow(
             "Speech model", self.model, self._MODEL_HINT))
 

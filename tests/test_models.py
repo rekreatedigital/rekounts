@@ -108,8 +108,8 @@ def test_real_manifest_entries_are_complete_and_well_formed():
     assert models.MANIFEST, "manifest must not be empty"
     for name, spec in models.MANIFEST.items():
         assert spec["upstream"], f"{name} has no upstream provenance"
-        assert set(spec["files"]) == set(models.MODEL_FILENAMES), (
-            f"{name} must carry exactly the four CT2 files")
+        assert set(spec["files"]) == set(models.ENGINE_FILES[models.engine(name)]), (
+            f"{name} must carry exactly the files its engine opens")
         for filename, meta in spec["files"].items():
             assert meta["size"] > 0
             assert len(meta["sha256"]) == 64, f"{name}/{filename} bad hash length"
@@ -128,6 +128,29 @@ def test_every_download_url_points_at_our_host_and_never_hugging_face():
 def test_manifest_has_the_models_the_config_defaults_reference():
     from rekounts.config import DEFAULTS
     assert DEFAULTS["model"] in models.MANIFEST
+    assert models.ANY_LANGUAGE_MODEL in models.MANIFEST
+
+
+def test_the_nano_files_are_the_ones_its_engine_opens():
+    from rekounts import nano_model
+    assert set(models.ENGINE_FILES["nano"]) == {
+        nano_model.CONFIG_FILE, nano_model.VOCAB_FILE,
+        nano_model.ENCODER_FILE, nano_model.DECODER_FILE}
+
+
+def test_a_model_is_only_used_for_the_languages_it_knows():
+    # Nano writes confident nonsense for a language it was never taught, so any
+    # other language - and "work it out", which may be one - goes to Whisper.
+    assert models.model_for("cohere-nano", "en") == "cohere-nano"
+    assert models.model_for("cohere-nano", "tl") == models.ANY_LANGUAGE_MODEL
+    assert models.model_for("cohere-nano", "auto") == models.ANY_LANGUAGE_MODEL
+
+
+@pytest.mark.parametrize("language", ["en", "tl", "auto"])
+@pytest.mark.parametrize("name", ["base", "small", "medium", "D:/my/own/model"])
+def test_whisper_and_custom_models_are_used_for_every_language(name, language):
+    assert models.model_for(name, language) == name
+    assert models.engine(name) == "whisper"
 
 
 def test_human_size_reads_naturally():
@@ -255,6 +278,31 @@ def test_a_truncated_file_fails_the_size_check(tmp_path, fake_manifest, served):
     assert not models.is_installed("testmodel", tmp_path)
 
 
+def test_non_object_marker_counts_as_damaged(tmp_path, fake_manifest, served):
+    dest = tmp_path / "testmodel"
+    models.download_model("testmodel", fake_manifest, dest)
+    (dest / models._LOCK_FILE).write_text("null")
+    assert not models.is_installed("testmodel", tmp_path)
+
+
+@pytest.mark.parametrize("marker", [True, False])
+def test_same_size_damage_is_repaired_before_certifying_install(
+        tmp_path, fake_manifest, served, monkeypatch, marker):
+    import os
+    monkeypatch.setattr(models, "hf_cache_dir", lambda: tmp_path / "cache")
+    dest = models.ensure_model("testmodel", root=tmp_path)
+    lock = dest / models._LOCK_FILE
+    path = dest / "model.bin"
+    path.write_bytes(b"X" * len(BLOBS["model.bin"]))
+    os.utime(path, (lock.stat().st_mtime + 2,) * 2)
+    if not marker:
+        lock.unlink()
+    served["urls"].clear()
+    models.ensure_model("testmodel", root=tmp_path)
+    assert path.read_bytes() == BLOBS["model.bin"]
+    assert served["urls"] == [models.file_url("testmodel", "model.bin")]
+
+
 # -------------------------------------------------------------- HF-cache migration
 def _build_fake_hf_cache(root, upstream, blobs, revision="abc123"):
     """Reproduce huggingface_hub's on-disk layout (snapshots/<rev>/<file>)."""
@@ -276,6 +324,21 @@ def test_an_existing_hugging_face_cache_is_reused_not_redownloaded(
 
     assert models.is_installed("testmodel", root)
     assert (path / "model.bin").read_bytes() == BLOBS["model.bin"]
+    assert served["urls"] == [], "migration must not download anything"
+
+
+def test_a_model_with_other_files_is_reused_from_the_cache_too(
+        tmp_path, served, monkeypatch):
+    blobs = {"encoder.onnx": b"ENCODER" * 50, "vocab.txt": b"a 0\nb 1\n"}
+    spec = {**_spec_for(blobs), "engine": "nano"}
+    monkeypatch.setattr(models, "MANIFEST", {"testmodel": spec})
+    cache = tmp_path / "hfcache"
+    _build_fake_hf_cache(cache, spec["upstream"], blobs)
+    monkeypatch.setattr(models, "hf_cache_dir", lambda: cache)
+
+    path = models.ensure_model("testmodel", root=tmp_path / "models")
+
+    assert {n: (path / n).read_bytes() for n in blobs} == blobs
     assert served["urls"] == [], "migration must not download anything"
 
 
@@ -353,3 +416,41 @@ def test_a_local_directory_is_accepted_verbatim(tmp_path):
     custom = tmp_path / "my-own-model"
     custom.mkdir()
     assert models.ensure_model(str(custom), root=tmp_path) == custom
+
+
+def test_two_switches_to_the_same_missing_model_share_download(
+        tmp_path, fake_manifest, served, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(models, "hf_cache_dir", lambda: tmp_path / "cache")
+    entered, release, second = threading.Event(), threading.Event(), threading.Event()
+    download = models.download_model
+
+    def slow(*args, **kwargs):
+        if entered.is_set():
+            second.set()
+            return
+        entered.set()
+        assert release.wait(5)
+        download(*args, **kwargs)
+
+    monkeypatch.setattr(models, "download_model", slow)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(models.ensure_model, "testmodel", root=tmp_path)
+        assert entered.wait(3)
+        other = pool.submit(models.ensure_model, "testmodel", root=tmp_path)
+        second.wait(.2)
+        release.set()
+        assert first.result() == other.result()
+    assert not second.is_set(), "concurrent writers share the same .part files"
+
+
+def test_offline_startup_does_not_wait_again_after_the_final_failure(
+        tmp_path, fake_manifest, served, monkeypatch):
+    served["fail_first"] = models._RETRIES
+    delays = []
+    monkeypatch.setattr(models.time, "sleep", delays.append)
+    with pytest.raises(RuntimeError):
+        models.download_model("testmodel", fake_manifest, tmp_path / "testmodel")
+    assert len(delays) == models._RETRIES - 1

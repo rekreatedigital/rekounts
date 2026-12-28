@@ -8,6 +8,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from rekounts import models
+
 log = logging.getLogger(__name__)
 
 # Phrases Whisper commonly hallucinates from silence, breath or background noise.
@@ -564,6 +566,10 @@ class DecodeOptions:
     language: str | None
     beam_size: int
     hotwords: str | None
+    # Leave out hesitations while transcribing. Only the Nano engine can.
+    clean: bool = False
+    # Nano applies its silence filter while preparing each piece.
+    filter_silence: bool = True
 
 
 class TranscriptionCancelled(Exception):
@@ -582,6 +588,10 @@ class Transcriber:
     # Mirrors the "Ignore phantom phrases" setting (config default True). OFF
     # must mean genuinely off, including the per-segment tail strip.
     filter_hallucinations = True
+    # The longest stretch the model takes in one piece, in samples. None: any
+    # length (Whisper slides its own window). Background preparation uses it to
+    # decide when a recording without pauses has to be split anyway.
+    max_window_samples = None
 
     def __init__(self, model_name="small", device="auto", language="en", beam_size=5,
                  hotwords_provider=None, language_provider=None,
@@ -616,7 +626,14 @@ class Transcriber:
         # loop). Serialize every model.transcribe() call through this lock so the
         # warm-up finishes before the first dictation runs on the warm model.
         self._lock = threading.Lock()
+        self._load(model_name, device)
 
+    def _load(self, model_name, device):
+        # faster-whisper's tokenizer fallback calls from_pretrained even with
+        # local_files_only=True. Stop before the CUDA probe can do that too.
+        if os.path.isdir(model_name) and not os.path.isfile(
+                os.path.join(model_name, "tokenizer.json")):
+            raise FileNotFoundError("Local Whisper model needs tokenizer.json")
         if device == "auto":
             device = "cuda" if _cuda_loads_safely(model_name) else "cpu"
 
@@ -743,3 +760,12 @@ class Transcriber:
                     silence, language=self._current_language(), beam_size=1)[0])
         except Exception as e:
             log.warning("warm-up failed (non-fatal): %s", e)
+
+
+def engine_class(model):
+    """The class that runs this model: a manifest name, or a folder of the
+    user's own, which is always Whisper."""
+    if models.engine(model) == "nano":
+        from rekounts.nano_transcriber import NanoTranscriber
+        return NanoTranscriber
+    return Transcriber
