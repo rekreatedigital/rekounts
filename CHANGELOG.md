@@ -23,7 +23,8 @@ For Windows, and as a free preview for the Mac.
 - **The start and stop sounds come back** when a loudspeaker or headset is connected
   after a sound could not be played. They stayed off until a restart.
 - On a Mac, a text that comes right after another one no longer waits 2 seconds, and a
-  crash when quitting just after the start is fixed.
+  crash when quitting just after the start is fixed. In lists such as **Privacy &
+  Security**, screens without Retina showed coloured noise instead of the Rekounts icon.
 
 ## [0.5.2] — 2026-12-28
 

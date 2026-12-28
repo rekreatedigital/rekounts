@@ -245,16 +245,14 @@ def build(path: Path = ICON_PATH) -> Path:
 # big-endian integer, then one chunk per image — a 4-byte OSType, a 4-byte
 # big-endian length that INCLUDES the 8-byte chunk header, and the payload.
 #
-# Every payload below is a PNG. All ten of these OSTypes accept PNG data on
-# macOS 10.7+, and this is exactly the set Apple's own ``iconutil`` emits from a
-# complete ``.iconset`` — so the file is indistinguishable from one built on a
-# Mac, which is the property that matters when nobody here has one.
+# Every payload below is a PNG, which these OSTypes hold since macOS 10.7.
 #
-# NOT included: the legacy ``is32``/``il32``/``ic##`` RLE-plus-mask pairs for
-# pre-10.7 systems. LSMinimumSystemVersion in the spec is 12.0.
+# NOT included: icp4 and icp5, the 16 and 32 px pictures for ordinary screens. They
+# are said to take a PNG as well, but macOS 15 draws it as coloured noise, and that
+# is how Rekounts looked in the lists under Privacy & Security. Without the two,
+# macOS shrinks a larger picture. Nor the legacy ``is32``/``il32``/``ic##``
+# RLE-plus-mask pairs for pre-10.7 systems: LSMinimumSystemVersion is 13.0.
 _ICNS_TYPES = (
-    (b"icp4", 16),     # 16x16
-    (b"icp5", 32),     # 32x32
     (b"ic11", 32),     # 16x16@2x
     (b"ic12", 64),     # 32x32@2x
     (b"ic07", 128),    # 128x128
@@ -271,7 +269,7 @@ def build_icns(path: Path = ICNS_PATH) -> Path:
     """Write the macOS icon bundle and return where it went.
 
     Sizes are rendered once each and reused across the OSTypes that want the
-    same pixel dimensions (ic11/icp5 are both 32 px, ic13/ic08 both 256, …), so
+    same pixel dimensions (ic13/ic08 are both 256 px, ic14/ic09 both 512), so
     a 256 px chunk and its @2x twin are the same bytes — as they are in an
     iconutil-built file.
     """
