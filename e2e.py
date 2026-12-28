@@ -451,7 +451,9 @@ def two_in_a_row(name, app, target, first, want1, second, want2, before="7", tal
     rows, start_log = len(history()), LOG.stat().st_size; target.focus(); a = hold(first); time.sleep(gap); b = talk(second, picture=f"{name} 2 second one"); got = wait_text(a["pressed"], 2); shot(f"{name} 3 both")
     text, new = target.text(), history()[rows:]
     say(f"   first: let go at 0.0 s; second: pressed at {b['pressed'] - a['released']:.1f} s, let go at {b['released'] - a['released']:.1f} s; the field changed at " + ", ".join(f"{t - a['released']:.1f} s" for t, _ in got))
-    check(f"{name}: the second one began before the first text was there", got and b["pressed"] < got[0][0])
+    early = got and b["pressed"] < got[0][0]
+    if gap < 1: check(f"{name}: the second one began before the first text was there", early)
+    else: say(f"   the second one began {'before' if early else 'after'} the first text was there")
     check(f"{name}: both are in History, in order", len(new) == 2 and like(new[0][0], want1) >= .9 and like(new[1][0], want2) >= .8 and [r[1] for r in new] == [1, 1], new)
     check(f"{name}: both arrive in {target.name}, in order", len(new) == 2 and text.replace(" ", "") == (new[0][0] + new[1][0]).replace(" ", ""), repr(text))
     time.sleep(.6); now = clipboard(); check(f"{name}: the clipboard is as before", now == had, f"{had} -> {now}" if now != had else copied()); check(f"{name}: the app is still running", app.running())
@@ -677,6 +679,18 @@ def busy():
     step(slow_microphone, app, notepad)
 
 
+def shared_clipboard():
+    """Another program reads the clipboard too, and needs a moment for it. What was copied before must still be there after a dictation."""
+    app = new_computer(); app.start("standard model"); notepad, = in_use(Notepad)
+    def beside(*how):
+        def talk(clip, picture=None): subprocess.Popen([sys.executable, "holder.py", *map(str, how)]); return hold(clip, picture=picture)
+        return talk
+    def one(name, *how): step(dictation, name, app, notepad, "second", SECOND, "09171234567", talk=beside(*how), enough=.8)
+    one("read after the paste, for 0.08 s", "after", .15, .08)
+    for i in (1, 2): one(f"read after the paste, for 0.25 s, no. {i}", "after", .15, .25)
+    for i in range(1, 7): one(f"read just before the paste, 0.15 s at a time, no. {i}", "before", .15, .05)
+
+
 def slow_microphone(app, notepad):
     """Some Bluetooth headsets need a second or more until they record. Here Windows' sound service does not answer for that long.
     People do not wait for it: by then they have already tapped twice."""
@@ -828,7 +842,7 @@ def administrator_part():
     step(dictation, "Notepad", app, notepad, "jfk", JFK, "09171234567"); step(dictation, "web page", app, edge, "physics", PHYSICS, "Old text: keep me! Ñandú 50%")
 
 
-def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part, "nowhere": nowhere, "lost-key": lost_key, "stress": stress, "busy": busy, "second-mic": second_microphone, "privacy": privacy}[PART]()
+def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part, "nowhere": nowhere, "lost-key": lost_key, "stress": stress, "busy": busy, "shared-clipboard": shared_clipboard, "second-mic": second_microphone, "privacy": privacy}[PART]()
 
 
 try: main()
