@@ -15,7 +15,7 @@ to make, and it's free — not a trial, not a "Pro" tier waiting for you later.
 
 **New in 0.5.0:** Nano, an optional speech model for English that mishears less
 and is several times faster, far fewer typos, and dictations that no longer get
-lost. [See what's new](https://github.com/rekreatedigital/rekounts/releases/tag/v0.5.0).
+lost. [See what's new](https://github.com/rekreatedigital/rekounts/releases/latest).
 
 > Windows 10/11 has the stable download. Mac support targets Apple Silicon
 > and Intel on macOS 13+, but remains experimental pending hands-on testing.
@@ -49,8 +49,10 @@ taskbar:
    show hidden icons).
 
 No administrator rights and no UAC prompt — it installs for your account only.
-**To upgrade**, just run the newer installer over the top; it keeps your
-settings, your history and the model you already downloaded.
+**To upgrade**, quit Rekounts first (right-click its icon near the clock →
+**Quit**), then run the newer installer over the top. It keeps your settings,
+your history and the models you already downloaded. On a Mac, see
+[updating the preview](docs/macos-preview.md#updating).
 
 Prefer not to install anything? There's a portable ZIP on the same page — unzip
 it anywhere and run `Rekounts.exe`.
