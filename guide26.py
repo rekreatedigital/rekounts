@@ -1,0 +1,290 @@
+"""Walks through the published guide (INSTALL-MAC.md) like a new person and writes down every word and button that macOS shows. Throwaway check."""
+import signal, uuid
+import confirm, final, lost, lost2, newuser, suite, update as upd, upgrade
+from confirm import *
+
+HOME_DMG = Path.home() / "Downloads" / NEW.name
+VOLUME = "Rekounts Preview"
+ASKERS = ("CoreServicesUIAgent", "universalAccessAuthWarn", "UserNotificationCenter", "SecurityAgent", "coreautha", "LocalAuthenticationRemoteService")
+PROGRAMS = {"TextEdit", "Finder", "Dock", "Window Server", "Control Center", "Notification Center", "Spotlight", "Python", "python", "Terminal", "Wallpaper", "loginwindow", "Rekounts", "System Settings"}
+
+
+class TooLong(BaseException): pass          # not an Exception: the helpers swallow those
+
+
+def within(seconds, what, fn, *args):
+    """If a page looks different here and my clicks do not fit, that must not eat the whole time."""
+    def stop_it(*_): raise TooLong(f"no end after {seconds} s")
+    signal.signal(signal.SIGALRM, stop_it); signal.alarm(seconds)
+    try: return fn(*args)
+    except TooLong as e: check(f"{what} ends in time", False, str(e))
+    except Exception as e: check(f"{what} runs", False, f"{type(e).__name__}: {e}"); traceback.print_exc(file=sys.stdout)
+    finally: signal.alarm(0)
+    shot(f"{what}-stopped"); dump("System Settings", f"stopped-{what}"); return None
+
+
+def showing():
+    """Which privacy list is on the screen? By its sentence, or by the title of the window."""
+    t = " ".join(str(attr(e, "AXValue")) for e in everything("System Settings") if attr(e, "AXRole") == "AXStaticText"); el = app_element("System Settings")
+    return next((w for w, s in upd.SAYS.items() if s in t), None) or next((str(attr(w, "AXTitle")) for w in (attr(el, "AXWindows") or []) if str(attr(w, "AXTitle")) in PANES), None) if el is not None else None
+
+
+def pane(which):
+    """Open one privacy list and wait until it is on the screen."""
+    for _ in range(2):
+        sh(["open", f"x-apple.systempreferences:com.apple.preference.security?{PANES[which]}"], show=False)
+        for _ in range(20):
+            time.sleep(0.3)
+            if upd.answer_sheet("late"): continue
+            if showing() == which: time.sleep(0.6); return
+    shot(f"no-{which}-list"); say("System Settings did not turn to", which)
+
+
+for m in (upd, newuser, lost, lost2, final, upgrade, confirm, suite): m.showing = showing; m.pane = pane
+
+
+# --- reading what is on the screen ------------------------------------------------------------------
+def parts_of(win):
+    texts, buttons, fields = [], {}, []
+    for _, e, _ in tree(win):
+        r = attr(e, "AXRole")
+        if r == "AXStaticText" and str(attr(e, "AXValue") or "").strip(): texts.append(str(attr(e, "AXValue")).strip())
+        elif r in ("AXButton", "AXMenuButton", "AXPopUpButton") and (attr(e, "AXTitle") or attr(e, "AXDescription")): buttons[str(attr(e, "AXTitle") or attr(e, "AXDescription"))] = e
+        elif r == "AXTextField": fields.append(e)
+    return texts, buttons, fields
+
+
+def dialogs():
+    """Every window that belongs to none of the normal programs: what does it say, which buttons does it have?"""
+    out, there = [], {w[0] for w in windows()}
+    for owner in dict.fromkeys([w[0] for w in windows()] + list(ASKERS)):
+        if owner in PROGRAMS: continue
+        el = app_element(owner); wins = (attr(el, "AXWindows") or []) if el is not None else []; out += [(owner, str(attr(w, "AXTitle") or ""), *parts_of(w)) for w in wins]
+        if not wins and owner in there: out.append((owner, "cannot be read by my test", [], {}, []))
+    return [d for d in out if d[2] or d[3] or d[4] or d[0] in there]
+
+
+def a_question(d): return not any(t.startswith("Verifying") for t in d[2]) and any(b in d[3] for b in ("Done", "Move to Trash", "OK", "Open", "Open Anyway", "Allow", "Deny"))
+def wants_password(d): return any(attr(f, "AXSubrole") == "AXSecureTextField" for f in d[4]) or d[0] in ("SecurityAgent", "coreautha", "LocalAuthenticationRemoteService")
+
+
+def of_program(name, title=""):
+    el = app_element(name); return [(name, str(attr(w, "AXTitle") or ""), *parts_of(w)) for w in (attr(el, "AXWindows") or []) if title in str(attr(w, "AXTitle") or "")] if el is not None else []
+
+
+def note(tag, d):
+    owner, title, texts, buttons, fields = d; shot(tag); say(f"ON THE SCREEN, by {owner}, window title {title!r}"); [print(f"      text   : {t!r}", flush=True) for t in texts[:30]]; print(f"      buttons: {list(buttons)[:20]}" + (f" | {len(fields)} text fields" if fields else ""), flush=True)
+
+
+def same(d): return d[0], d[1], tuple(d[2]), tuple(d[3])
+
+
+def wait_for(limit, ready):
+    t = time.time()
+    while time.time() - t < limit:
+        x = ready()
+        if x: return x
+        time.sleep(0.4)
+    return None
+
+
+def type_password(d, tag):
+    """The person's own password, in a window that asks for it."""
+    ASKED.append(tag); secure = [f for f in d[4] if attr(f, "AXSubrole") == "AXSecureTextField"]
+    if secure:
+        others = [f for f in d[4] if attr(f, "AXSubrole") != "AXSecureTextField"]; say("the name field says:", [attr(f, "AXValue") for f in others])
+        AX.AXUIElementSetAttributeValue(secure[0], "AXFocused", True); time.sleep(0.2); AX.AXUIElementSetAttributeValue(secure[0], "AXValue", PASSWORD); time.sleep(0.3); go = next((b for b in ("OK", "Unlock", "Allow", "Modify Settings", "Continue", "Open Anyway") if b in d[3]), None)
+        say("typed the password, pressed", go); press(d[3][go]) if go else stroke(36)
+    else: say("cannot read the fields, typing on the keyboard"); type_text(PASSWORD); time.sleep(0.3); stroke(36)
+
+
+TYPED, SHEET = set(), upd.answer_sheet
+
+
+def answer_more(tag):
+    """What System Settings asks in a sheet, and what macOS asks in a window of its own."""
+    if SHEET(tag): return True
+    for d in dialogs():
+        if wants_password(d):
+            if same(d) not in TYPED: TYPED.add(same(d)); time.sleep(0.8); note(f"{tag}-password", d); type_password(d, tag); time.sleep(1)
+            return True
+    return False
+
+
+for m in (upd, newuser, lost, lost2, final, upgrade, confirm, suite): m.answer_sheet = answer_more
+
+
+# --- the guide: Install and open ----------------------------------------------------------------------
+def about():
+    sh("sw_vers; uname -m; cat out/source.txt"); pb = AppKit.NSPasteboard.generalPasteboard(); say("may a program read the clipboard without asking (0 = default, 1 = asks, 2 = always, 3 = never):", pb.accessBehavior() if pb.respondsToSelector_("accessBehavior") else "no such rule here")
+
+
+def own_password():
+    """So that a password question can be answered like the owner of the Mac does."""
+    users, me = "/var/db/dslocal/nodes/Default/users", os.environ.get("USER", "runner"); sh(f"sudo {sys.executable} same_password.py {users}/{ADMIN}.plist {users}/{me}.plist"); sh("sudo killall opendirectoryd", show=False); time.sleep(4); say("the signed-in user has our password:", sh(["dscl", ".", "-authonly", me, PASSWORD])[0] == 0)
+
+
+def center(e):
+    _, p = AX.AXValueGetValue(attr(e, "AXPosition"), AX.kAXValueCGPointType, None); _, s = AX.AXValueGetValue(attr(e, "AXSize"), AX.kAXValueCGSizeType, None); return p.x + s.width / 2, p.y + s.height / 2
+
+
+def drag(a, b):
+    def ev(kind, p): e = Quartz.CGEventCreateMouseEvent(SRC, kind, p, 0); Quartz.CGEventSetFlags(e, 0); Quartz.CGEventPost(Quartz.kCGHIDEventTap, e)
+    ev(Quartz.kCGEventMouseMoved, a); time.sleep(0.3); ev(Quartz.kCGEventLeftMouseDown, a); time.sleep(0.5)
+    for i in range(1, 41): ev(Quartz.kCGEventLeftMouseDragged, (a[0] + (b[0] - a[0]) * i / 40, a[1] + (b[1] - a[1]) * i / 40)); time.sleep(0.03)
+    time.sleep(1.2); ev(Quartz.kCGEventLeftMouseUp, b)
+
+
+def in_finder(name):
+    """An icon in the window of the disk image: the picture, or else its name."""
+    el = app_element("Finder"); wins = [w for w in (attr(el, "AXWindows") or []) if VOLUME in str(attr(w, "AXTitle"))]
+    for roles, names in ((("AXImage", "AXIcon"), ("AXTitle", "AXDescription", "AXFilename")), (("AXStaticText", "AXTextField"), ("AXValue", "AXTitle"))):
+        for w in wins:
+            for _, e, _ in tree(w):
+                if attr(e, "AXRole") in roles and any(str(attr(e, a) or "") in (name, name + ".app") for a in names) and attr(e, "AXPosition") is not None: return e
+
+
+def bundle_ok(): return Path(APP).exists() and sh(f"codesign --verify --strict {APP}", show=False)[0] == 0
+
+
+def finder_says(tag, known):
+    """A question of the Finder, if there is one: note it and choose Replace."""
+    for d in of_program("Finder"):
+        if VOLUME in d[1] or not d[2] or same(d) in known: continue
+        known.add(same(d)); note(tag, d)
+        if "Replace" in d[3]: press(d[3]["Replace"]); say("pressed Replace"); return True
+    return False
+
+
+def open_and_drag(tag, again=False):
+    """1. Open the downloaded .dmg file. Drag Rekounts.app onto Applications (and choose Replace). 2. Eject the disk image."""
+    HOME_DMG.parent.mkdir(exist_ok=True); shutil.copy(NEW, HOME_DMG); sh(["xattr", "-w", "com.apple.quarantine", f"0083;{int(time.time()):x};Safari;{uuid.uuid4()}", str(HOME_DMG)]); before = requirement()[0] if again else None; t = time.time()
+    subprocess.Popen(["open", str(HOME_DMG)]); seen = set(); got = None
+    while time.time() - t < 60 and not got:
+        for d in dialogs():
+            if same(d) not in seen: seen.add(same(d)); note(f"{tag}-opening-the-dmg", d); go = next((b for b in ("Open", "Open Anyway", "Agree", "Skip") if b in d[3]), None); go and press(d[3][go]); say("pressed", go)
+        got = in_finder("Rekounts") if app_element("Finder") is not None else None; time.sleep(0.5)
+    shot(f"{tag}-the-disk-image"); dump("Finder", f"{tag}-finder"); target = in_finder("Applications"); say(f"after {time.time() - t:.0f} s the window shows:", [d[2] for d in of_program("Finder", VOLUME)], "| Rekounts:", got and center(got), "| Applications:", target and center(target)); ok = False
+    if got and target:
+        for a in attr(app_element("Finder"), "AXWindows") or []: VOLUME in str(attr(a, "AXTitle")) and AX.AXUIElementPerformAction(a, "AXRaise")
+        AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid_of("Finder")).activateWithOptions_(3); time.sleep(0.8); drag(center(got), center(target)); known = set(); t = time.time(); asked = False
+        while time.time() - t < 90 and not ok:
+            time.sleep(0.7); asked = finder_says(f"{tag}-finder-asks", known) or asked; ok = bundle_ok() and (not again or (asked and requirement()[0] != before))
+        shot(f"{tag}-after-the-drag"); again and check("guide, updating 2: Finder offers Replace", asked, asked)
+    check(f"{tag}: dragging Rekounts.app onto Applications copies it", ok, f"{time.time() - t:.0f} s")
+    if not ok: say("copying it without the Finder instead"); install(NEW, "new")
+    q = sh(["xattr", "-p", "com.apple.quarantine", APP], show=False)[1]; say("the mark 'from the internet' on the app:", q)
+    if "No such xattr" in q: sh(f"xattr -r -w com.apple.quarantine '0083;{int(time.time()):x};Safari;{uuid.uuid4()}' {APP}")
+    sh(["hdiutil", "detach", "-force", f"/Volumes/{VOLUME}"], show=False); say("installed:", version(), requirement()[0])
+
+
+def first_open(tag):
+    """3. 'could not verify': Done, then System Settings, Privacy & Security, Open Anyway. Confirm. 4. Wait for the speech model."""
+    at = log_size(); subprocess.Popen(["open", "-a", APP], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); t = time.time(); started = lambda: "Rekounts started" in log_from(at)
+    d = wait_for(150, lambda: next((d for d in dialogs() if a_question(d)), None) or (started() and "started")); say(f"after {time.time() - t:.0f} s")
+    if d == "started": check(f"{tag}: macOS opened it without a question", True); return time.sleep(3)
+    if d is None: shot(f"{tag}-nothing"); check(f"{tag}: macOS says something or opens the app", False, windows()); return clean_start()
+    note(f"{tag}-first-open", d); check(f"{tag}, guide 3: the question offers Done and Move to Trash", {"Done", "Move to Trash"} <= set(d[3]), list(d[3])); go = next((x for x in ("Done", "OK") if x in d[3]), None); go and press(d[3][go]); say("pressed", go); time.sleep(1.5); b = None
+    for page in ("com.apple.preference.security?Security", "com.apple.settings.PrivacySecurity.extension"):
+        sh(["open", f"x-apple.systempreferences:{page}"], show=False); b = b or wait_for(20, lambda: next((e for e in everything("System Settings") if attr(e, "AXRole") == "AXButton" and "Open Anyway" in (attr(e, "AXTitle"), attr(e, "AXDescription"))), None))
+        if b is not None: break
+    time.sleep(1)
+    s = of_program("System Settings"); texts = s[0][2] if s else []; i = next((i for i, x in enumerate(texts) if "Rekounts" in x), None); shot(f"{tag}-open-anyway"); dump("System Settings", f"{tag}-privacy"); say("System Settings, window title", s and s[0][1], "| near Rekounts it says:", texts[max(0, i - 4):i + 3] if i is not None else "nothing", "| pages in this list:", list(s[0][3])[:45] if s else None)
+    if not check(f"{tag}, guide 3: Privacy & Security offers Open Anyway", b is not None): return clean_start()
+    press(b); seen = {same(d)}; t = time.time(); steps = []
+    while time.time() - t < 170 and log_size() <= at:
+        q = sheet()
+        for d in dialogs() + ([("System Settings", "a sheet in its window", *parts_of(q))] if q is not None else []):
+            if same(d) in seen: continue
+            time.sleep(0.8); seen.add(same(d)); note(f"{tag}-after-open-anyway-{len(seen) - 1}", d); steps.append(list(d[3]) or d[0])
+            if wants_password(d): type_password(d, tag)
+            else: go = next((x for x in ("Open Anyway", "Open") if x in d[3]), None); go and press(d[3][go]); say("pressed", go)
+        time.sleep(0.5)
+    ok = wait_for(300, started); check(f"{tag}, guide 3 and 4: after Open Anyway the app starts by itself", bool(ok), f"questions on the way: {steps}, {time.time() - t:.0f} s in all"); time.sleep(3)
+    if not ok: shot(f"{tag}-did-not-start"); clean_start()
+
+
+def clean_start(): say("TEST FALLBACK: taking the mark 'from the internet' off"); quit_app(); sh(f"xattr -dr com.apple.quarantine {APP}"); launch()
+
+
+def allow_all(tag):
+    """5. In the Permissions window choose Allow... for Microphone, Accessibility, Input Monitoring; switch Rekounts on where macOS asks for it; 'Later' when it offers to quit and reopen."""
+    CHOICE[0] = "Later"; s = of_program("Rekounts"); s and note(f"{tag}-permissions-window", s[0])
+    for d in dialogs(): note(f"{tag}-already-there", d)
+    for which in ROWS:
+        for n in range(3):
+            s = state()
+            if not isinstance(s, dict) or s.get(which) == "Allowed" or counts(which): say(f"{which}: done" + ("" if n else " before it was its turn")); break
+            old = {same(d) for d in dialogs()}; click_in(which, "Allow"); time.sleep(2.5); ds = dialogs(); new = [d for d in ds if same(d) not in old]
+            if not ds: shot(f"{tag}-{which}-no-question"); say(f"{which}: macOS asks nothing"); time.sleep(1); counts(which) or say("still not allowed")
+            for d in (new or ds)[:1]:
+                note(f"{tag}-{which}-{n + 1}", d); go = next((b for b in d[3] if b in ("Allow", "OK") or "Settings" in b), None); press(d[3][go]) if go else None; say("pressed", go)
+                if go and "Settings" in go:
+                    words_ = " ".join([d[1], *d[2]]).lower(); want = "Input Monitoring" if "keystroke" in words_ or "monitor" in words_ else "Accessibility"; page = wait_for(12, lambda: showing() == want and want) or showing(); time.sleep(1); shot(f"{tag}-{which}-{n + 1}-settings"); s2 = of_program("System Settings"); say("System Settings turned to:", page, "| window title:", s2 and s2[0][1], "| Rekounts is in the list:", row()[0] is not None); page and switch(page, True, f"{tag}-{which}"); time.sleep(1)
+            if which == "Input Monitoring" and not ds: say("the guide says: if nothing happens, carry on"); break
+    time.sleep(1.2); say("Rekounts says:", state(), "| macOS remembers:", {n: remembered(n) for n in PANES}); shot(f"{tag}-done")
+
+
+def reopen(tag): quit_by_button(); launch(); ok = all_allowed(f"{tag}, guide 6: after quitting and reopening nothing is missing"); ok or shot(f"{tag}-something-missing"); return ok
+
+
+def by_script_if_needed():
+    s = state()
+    if isinstance(s, dict) and any(v != "Allowed" for v in s.values()): say("TEST FALLBACK: permissions set by script, my clicks did not get through"); quit_app(); sh("killall 'System Settings' universalAccessAuthWarn UserNotificationCenter", show=False); grant(BID, THREE, requirement()[1]); launch()
+
+
+def settings_links():
+    """Rekounts' own 'Open Settings' next to each permission: does it open the right page of this macOS?"""
+    for which in ROWS: click_in(which, "Open Settings"); time.sleep(3.5); s = of_program("System Settings"); check(f"Open Settings next to {which} opens the right page", bool(s) and s[0][1] == which, s and s[0][1]); shot(f"open-settings-{which}")
+    sh("killall 'System Settings'", show=False)
+
+
+def menu_icon(tag, choose=None):
+    """The guide says: menu-bar icon. Is it there, and what is in its menu?"""
+    el = app_element("Rekounts"); bar = attr(el, "AXExtrasMenuBar") if el is not None else None; items = (attr(bar, "AXChildren") or []) if bar is not None else []
+    if not check(f"{tag}: Rekounts has its icon in the menu bar", bool(items), len(items)): return shot(f"{tag}-no-icon")
+    say("the icon is at", center(items[0]), "on a screen of", (Quartz.CGDisplayPixelsWide(Quartz.CGMainDisplayID()), Quartz.CGDisplayPixelsHigh(Quartz.CGMainDisplayID()))); click(items[0]); time.sleep(1.2); shot(f"{tag}-menu"); entries_ = {}
+    for _, e, _ in tree(items[0]):
+        if attr(e, "AXRole") == "AXMenuItem" and attr(e, "AXTitle"): entries_[str(attr(e, "AXTitle"))] = e
+    say("its menu:", list(entries_)); go = next((x for x in entries_ if choose and x.startswith(choose)), None)
+    if go: click(entries_[go]); wait_for(10, lambda: not pid_of("Rekounts")); say(f"chose {go!r}, Rekounts still runs:", bool(pid_of("Rekounts")))
+    else: stroke(53)
+    time.sleep(0.5)
+
+
+# --- the parts ----------------------------------------------------------------------------------------
+def install_new(): within(200, "1 open and drag", open_and_drag, "1-install")
+def start_new(): within(520, "3 first open", first_open, "3-new"); pid_of("Rekounts") or clean_start()
+def links(): within(60, "links to the settings", settings_links)
+def allow_new(): within(230, "5 allow", allow_all, "5-new"); by_script_if_needed()
+def reopen_new(): reopen("6-new"); menu_icon("6-new")
+def dictate_new(): within(150, "first dictation", dictate_or_follow_the_guide, "7-first-dictation"); w = dialogs(); check("a dictation raises no question of macOS", not w, [same(d) for d in w]); w and note("question-after-dictation", w[0])
+
+
+def update_1_quit():
+    global BEFORE
+    menu_icon("u1", "Quit"); check("guide, updating 1: Quit in the menu of the menu-bar icon ends Rekounts", not pid_of("Rekounts")); quit_app(); set_config(sound_volume=0.05); BEFORE = entries()
+def update_2_replace(): within(200, "update 2 replace", open_and_drag, "u2", True)
+
+
+def update_3_minus():
+    sh("killall 'System Settings'", show=False); time.sleep(1); ASKED.clear()
+    for which in ("Accessibility", "Input Monitoring"):
+        within(60, f"update 3 {which}", minus, which, "u3"); gone = row()[0] is None and remembered(which) == "nothing"
+        if not check(f"guide, updating 3: Rekounts can be removed from {which} with the minus button", gone, remembered(which)): s = of_program("System Settings"); s and note(f"u3-{which}-still-there", s[0])
+    say("password asked:", len(ASKED), "time(s)")
+
+
+def update_4_open(): within(400, "update 4 open", first_open, "u4"); pid_of("Rekounts") or clean_start()
+def update_5_allow(): shot("u5-opened"); check("guide, updating 5: the Permissions window opens by itself", isinstance(state(), dict), state()); within(230, "update 5 allow", allow_all, "u5"); by_script_if_needed(); reopen("u5")
+
+
+def update_6_dictate():
+    within(150, "dictation after the update", dictate_or_follow_the_guide, "u6-after-the-update"); c = json.loads((DATA / "config.json").read_text()); now = entries()
+    check("update 0.5.2 -> 0.5.3: settings kept", c.get("sound_volume") == 0.05, c.get("sound_volume")); check("update 0.5.2 -> 0.5.3: History kept", bool(BEFORE) and now[:len(BEFORE)] == BEFORE, f"{len(BEFORE)} before, {len(now)} now")
+
+
+BEFORE = []
+if __name__ == "__main__":
+    run((about, machine, screen, microphone, prepare, own_password, install_new, start_new, links, allow_new, reopen_new, dictate_new,
+         old_version, update_1_quit, update_2_replace, update_3_minus, update_4_open, update_5_allow, update_6_dictate, late, own, suite.quit_at_once, new_icon))

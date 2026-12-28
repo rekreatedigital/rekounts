@@ -1,0 +1,51 @@
+name: mac-guide
+on:
+  push:
+    branches: [test/mac-e2e-0.5.0]
+    paths: [run-guide.txt]
+# Throwaway check for one release. Reads the built apps, writes nothing.
+permissions:
+  contents: read
+  actions: read
+env:
+  RELEASE: v0.5.3-mac-preview.1
+jobs:
+  accept:
+    strategy:
+      fail-fast: false
+      matrix: {machine: [macos-26-intel]}
+    # Mac machines are scarce: never more than one of these on each kind of Mac.
+    concurrency: {group: mac-guide, cancel-in-progress: true}
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Fetch the two apps, the speech clip, the virtual microphone and the test tools
+        run: |
+          arch=$(uname -m); mkdir -p new old out out-accept out-confirm out-paste out-update out-busy out-quiet; echo "parts: $(cat run-guide.txt)"
+          # exactly the file people download
+          gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "Rekounts-macos-$arch-preview.dmg" --pattern SHA256SUMS.txt --dir new > out/setup-new.txt 2>&1 &
+          gh release download v0.5.2-mac-preview.1 --repo "$GITHUB_REPOSITORY" --pattern "Rekounts-macos-$arch-preview.dmg" --dir old > out/setup-old.txt 2>&1 &
+          curl -sS --fail --location --retry 3 --output jfk.flac https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.0.3/tests/data/jfk.flac &
+          brew install --cask blackhole-2ch > out/setup-blackhole.txt 2>&1 &
+          python -m pip install -q pyobjc-framework-Quartz==11.1 pyobjc-framework-Cocoa==11.1 pyobjc-framework-ApplicationServices==11.1 sounddevice==0.4.7 numpy==1.26.4 > out/setup-pip.txt 2>&1 &
+          wait
+          (echo "the app under test is the published file of $RELEASE"; cd new && grep "$arch" SHA256SUMS.txt | shasum -a 256 -c -; shasum -a 256 *.dmg) 2>&1 | tee out/source.txt
+          tail -n 3 out/setup-*.txt; ls -lR new old; ls -l jfk.flac
+      - run: echo "PARTS=$(cat run-guide.txt)" >> "$GITHUB_ENV"
+      - name: The guide step by step, then late and own Cmd+V, quitting
+        if: ${{ !cancelled() }}
+        timeout-minutes: 32
+        env: {E2E_OUT: out-guide}
+        run: mkdir -p out-guide; cp out/source.txt out-guide/; python -u guide26.py guide 30 2>&1 | tee out-guide/log.txt
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: guide, path: out-guide}
