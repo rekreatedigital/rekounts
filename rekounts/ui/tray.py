@@ -281,8 +281,9 @@ class TrayApp:
         """Rebuild the Microphone submenu from the live device list.
 
         Cheap enough for aboutToShow: list_microphones() reads PortAudio's
-        cached device table (well under a millisecond) and builds a handful of
-        actions, so the menu never blocks on opening.
+        cached device table (about a millisecond) and builds a handful of
+        actions. Only right after a microphone came or went does it take about
+        a tenth of a second.
         """
         sub = self._mic_menu
         sub.clear()

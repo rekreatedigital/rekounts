@@ -419,6 +419,7 @@ class _Combo:
         self._required = [_key_tokens(k) for k in keys]
         self._required_vks = [_pollable_vks(req) for req in self._required]
         self._pressed = set()          # indices into _required
+        self._read_up = set()          # of those, the ones the last poll read as up
         self._active = False
         self._on_down = on_down
         self._on_up = on_up
@@ -444,6 +445,7 @@ class _Combo:
             if not hit:
                 return
             self._pressed |= hit
+            self._read_up -= hit
             fire = not self._active and len(self._pressed) >= len(self._required)
             if fire:
                 self._active = True
@@ -473,6 +475,32 @@ class _Combo:
             if not any(key_state(vk) for vk in vks):
                 return False
         return True
+
+    def forget_released(self, key_state) -> bool:
+        """Drop a key we believe is held although the OS says it is up.
+
+        Its key-up went where our hook does not run: the lock screen (Win+L), an
+        administrator question, an administrator's window. A stale Win turned
+        every plain Ctrl into the hotkey, and two quick ones (Ctrl+A, Ctrl+C)
+        into a hands-free recording nobody asked for.
+
+        A key has to read up at two polls after its last press. One is not
+        enough: the hook hears of a press a moment before the OS counts the key
+        as down, and dropping it then would lose a real hotkey. Returns True if
+        something was dropped. Runs on the watchdog thread.
+        """
+        with self._lock:
+            if self._active:
+                self._read_up.clear()
+                return False          # reconcile() looks after the full combo
+            up = {i for i in self._pressed
+                  if not any(key_state(vk) for vk in self._required_vks[i])}
+            lost = up & self._read_up
+            self._read_up = up - lost
+            self._pressed -= lost
+        if lost:
+            log.info("hotkey: dropped a key that was released out of our sight")
+        return bool(lost)
 
     def reconcile(self, key_state) -> bool:
         """Self-heal a stuck ``active`` after a lost key-up.
@@ -789,6 +817,7 @@ class HotkeyManager:
                 event_count=lambda: self._hook_events,
                 rebuild=self.restart_listener,
                 reconcile=lambda: self._combo.reconcile(self._key_state),
+                forget=lambda: self._combo.forget_released(self._key_state),
                 clock=self._clock)
             self._watchdog.start()
 
@@ -875,6 +904,9 @@ class HotkeyWatchdog:
         so a wedged recording can end. The sustain distinguishes a lost key-up
         from a release merely QUEUED behind a slow handler (which the worker
         clears within a tick), so the heal never steals a real release.
+      * only PART of the combo counts as held, but that key is physically up
+                                                                 -> its key-up
+        was lost -> drop it (``forget``), or the next plain Ctrl is the hotkey.
       * listener thread no longer alive                          -> a callback
         raised -> rebuild.
       * combo keys read DOWN but the hook delivered no events at all for
@@ -895,12 +927,13 @@ class HotkeyWatchdog:
 
     def __init__(self, *, is_alive, combo_down, combo_active, rebuild, reconcile,
                  clock=None, interval=0.15, miss_ticks=2, heal_ticks=2,
-                 rebuild_cooldown=2.0, event_count=None):
+                 rebuild_cooldown=2.0, event_count=None, forget=None):
         self._is_alive = is_alive
         self._combo_down = combo_down        # () -> bool  (OS: all combo keys down)
         self._combo_active = combo_active    # () -> bool  (our tracker active)
         self._rebuild = rebuild              # () -> None
         self._reconcile = reconcile          # () -> bool  (heal stuck-active)
+        self._forget = forget or (lambda: False)  # () -> bool  (drop stale keys)
         self._clock = clock or time.monotonic
         self._interval = interval
         self._miss_ticks = miss_ticks
@@ -968,6 +1001,7 @@ class HotkeyWatchdog:
                 self._safe(self._reconcile, "combo reconcile")
         else:
             self._up_run = 0
+        self._safe(self._forget, "stale key check")
 
         if not down:
             # Keys are up: a fresh down starts a new detection episode.

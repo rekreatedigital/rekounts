@@ -784,10 +784,10 @@ class SettingsPage(QtWidgets.QWidget):
 
             from rekounts.audio_utils import normalize_gain
             from rekounts.device_utils import (
-                audio_lock, close_input_stream, ensure_initialized, open_input_stream,
+                audio_lock, close_input_stream, ensure_current, open_input_stream,
             )
             with audio_lock:
-                ensure_initialized(sd)
+                ensure_current(sd)
                 index = resolve_input_device(name, sd.query_devices())
                 stream = open_input_stream(sd, samplerate=16000, channels=1,
                                            dtype="float32", device=index, callback=None)

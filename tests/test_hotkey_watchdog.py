@@ -261,3 +261,105 @@ def test_start_and_stop_are_safe():
     wd, state, calls, clock = make()
     wd.start()
     wd.stop()                          # daemon thread exits on the stop event
+
+
+# --- a key whose release we never see (Win+L: it comes up on the lock screen) ---
+VK = {keyboard.Key.ctrl: 0xA2, keyboard.Key.cmd: 0x5B}
+BOTH_WAYS = pytest.mark.parametrize("first,second", [
+    (keyboard.Key.cmd, keyboard.Key.ctrl), (keyboard.Key.ctrl, keyboard.Key.cmd)])
+
+
+class Keys:
+    """A keyboard: the hotkey's hook on one side, what the OS knows on the other."""
+
+    def __init__(self, monkeypatch):
+        monkeypatch.setattr(keyboard, "Listener", SpyListener)
+        monkeypatch.setattr(HotkeyWatchdog, "start", lambda self: None)
+        self.held, self.calls, self.clock = set(), [], Clock()
+        self.mgr = HotkeyManager(
+            "ctrl+win", lambda: self.calls.append("start"),
+            lambda: self.calls.append("stop"),
+            on_cancel=lambda: self.calls.append("cancel"),
+            dispatcher=_InlineDispatcher(), clock=self.clock,
+            key_state=lambda code: code in self.held)
+        self.mgr.start()
+
+    def down(self, key):
+        self.held.add(VK[key])
+        self.mgr._listener.on_press(key)
+
+    def up(self, key, seen=True):
+        self.held.discard(VK[key])
+        if seen:
+            self.mgr._listener.on_release(key)
+
+    def wait(self, ticks=1):
+        _tick(self.mgr._watchdog, self.clock, ticks)
+
+
+@pytest.fixture
+def keys(monkeypatch):
+    k = Keys(monkeypatch)
+    yield k
+    k.mgr.stop()
+
+
+@BOTH_WAYS
+def test_a_key_released_on_the_lock_screen_does_not_arm_the_hotkey(keys, first, second):
+    keys.down(first)
+    keys.up(first, seen=False)
+    keys.wait(2)
+    for _ in range(2):                  # Ctrl+A, Ctrl+C: used to latch hands-free
+        keys.down(second)
+        keys.clock.advance(0.05)
+        keys.up(second)
+        keys.clock.advance(0.1)
+    assert not keys.calls and keys.mgr.gesture.state == "IDLE"
+    keys.down(first)                    # and the hotkey itself still works
+    keys.down(second)
+    keys.wait(4)
+    keys.up(second)
+    assert keys.calls == ["start", "stop"]
+
+
+@BOTH_WAYS
+def test_a_key_that_is_really_held_is_never_dropped(keys, first, second):
+    keys.down(first)
+    keys.wait(40)
+    keys.down(second)
+    assert keys.calls == ["start"]
+
+
+@BOTH_WAYS
+def test_a_press_the_os_does_not_know_yet_is_kept(keys, first, second):
+    # The hook hears of a press a moment before the OS counts the key as down,
+    # and the poll can fall right in between. Also straight after a lost release.
+    for lost_before in (False, True):
+        if lost_before:
+            keys.down(first)
+            keys.up(first, seen=False)
+            keys.wait(1)
+        keys.mgr._listener.on_press(first)
+        keys.wait(1)
+        keys.held.add(VK[first])
+        keys.wait(3)
+        keys.down(second)
+        assert keys.calls == ["start"]
+        keys.wait(4)
+        keys.up(second)
+        keys.up(first)
+        assert keys.calls == ["start", "stop"]
+        keys.calls.clear()
+
+
+def test_a_held_hotkey_is_left_to_the_other_repair(keys):
+    keys.down(keyboard.Key.ctrl)
+    keys.down(keyboard.Key.cmd)
+    keys.wait(5)
+    assert keys.calls == ["start"]
+    keys.up(keyboard.Key.cmd, seen=False)
+    keys.wait(2)
+    assert keys.calls == ["start", "stop"]
+    keys.up(keyboard.Key.ctrl)
+    keys.wait(5)
+    assert keys.calls == ["start", "stop"] and not keys.mgr._combo._pressed
