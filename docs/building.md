@@ -14,13 +14,13 @@ One run produces everything a release needs, in `dist\`:
 
 | | |
 | --- | --- |
-| `Rekounts\Rekounts.exe` | the app (~380 MB — it bundles Python, Qt and the speech engine) |
+| `Rekounts\Rekounts.exe` | the app (~360 MB — it bundles Python, Qt and the speech engine) |
 | `Rekounts-<version>-win64.zip` | the portable download |
 | `Rekounts-Setup-<version>.exe` | the installer |
 
 The speech model is *not* bundled; it downloads once on first run from this
 project's own release host (see
-[Where the speech models come from](#where-the-speech-models-come-from)).
+[Where the speech models come from](model-license.md)).
 
 The installer step needs **Inno Setup 6.3 or newer**, a build-time dependency
 only — nothing in the app uses it:
@@ -72,7 +72,7 @@ model you are adding; `--dry-run` does everything except upload.
 ## Development
 
 ```bat
-.venv\Scripts\python -m pytest        :: 1,300+ unit tests
+.venv\Scripts\python -m pytest        :: 1,700+ unit tests
 ```
 
 CI installs `requirements-test.txt` for Windows (Python 3.11 and 3.12), Linux

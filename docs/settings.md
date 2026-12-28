@@ -145,9 +145,10 @@ that could reach out for anything.
 
 | Model | Download | Notes |
 | --- | --- | --- |
-| `base` | ~148 MB | Fastest on any CPU. |
-| `small` | ~486 MB | Noticeably better on accented or natural speech. |
-| `medium` | ~1.5 GB | Most accurate, clearly slower on CPU. |
+| Nano (`cohere-nano`) | ~489 MB | English only. Fewest mistakes and the shortest wait. |
+| `base` | ~148 MB | The smallest download. |
+| `small` | ~486 MB | The default. Noticeably better than `base` on accented or natural speech. |
+| `medium` | ~1.5 GB | Better at Tagalog, clearly slower on CPU. |
 
 Each download is verified against a SHA256 hash recorded in
 [`rekounts/models.py`](../rekounts/models.py) before it is used, so a corrupted

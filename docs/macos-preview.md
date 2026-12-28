@@ -1,6 +1,6 @@
 # Install the free Mac preview
 
-Download from the [0.4.4 preview release](https://github.com/rekreatedigital/rekounts/releases/tag/v0.4.4-preview.1).
+Download from the [0.5.0 Mac preview release](https://github.com/rekreatedigital/rekounts/releases/tag/v0.5.0-mac-preview.1).
 This preview is for testing on a real Mac before a supported Mac release.
 It is not Developer ID signed or notarized by Apple. You do not need an Apple
 Developer membership or payment to try it.
@@ -51,10 +51,11 @@ For example: `M2 / macOS 15.7 / TextEdit passed / browser paste failed`.
 Avoid including private dictation. A fuller checklist is in
 [MACOS-TESTING.md](../MACOS-TESTING.md).
 
-The current app reports version **0.4.4**, published as `v0.4.4-preview.1`.
-It includes background preparation for longer dictations: recognition uses the
-same selected model and accuracy settings, and the complete text appears once
-you stop. See the [release notes](https://rekounts.com/preview.html#changes).
+The current app reports version **0.5.0**, published as `v0.5.0-mac-preview.1`.
+It has the same changes as the Windows release of that version, including the
+optional Nano model for English (Settings → Speech model). On a Mac, Nano has
+only been checked automatically, so tell us how it does with your voice. See
+[what's new](https://github.com/rekreatedigital/rekounts/releases/tag/v0.5.0).
 
 To update an existing Mac installation, quit Rekounts, drag the new app into
 Applications and choose Replace, then reopen it. Settings and history stay in

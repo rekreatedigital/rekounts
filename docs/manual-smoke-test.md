@@ -76,7 +76,7 @@ to dictate."** (First launch is slower while the speech model loads.)
 - [ ] Click into a different window mid-dictation → text is not dumped into the
       wrong app; the entry is still saved in the Hub.
 
-## The Nano model (Settings → Model → "Nano — best for English")
+## The Nano model (Settings → Speech model → "Nano — best for English")
 
 - [ ] Choose it while the app is running, with the language on English. → Toast
       "Loading model…", then the download (489 MB). Dictation keeps working with

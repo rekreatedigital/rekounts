@@ -46,6 +46,11 @@
 ; taking it from the binary makes it impossible to ship a Setup.exe whose name and
 ; Apps-&-Features entry disagree with the app inside it.
 #define AppVersion GetStringFileInfo(AppExe, PRODUCT_VERSION)
+; An .exe that another program is reading (packing the ZIP, for one) gives an
+; empty version, and the result would be a nameless "Rekounts-Setup-.exe".
+#if AppVersion == ""
+  #error Could not read the version of ..\dist\Rekounts\Rekounts.exe. Is another program using it?
+#endif
 
 ; Kept byte-identical to rekounts/startup.py and rekounts/__main__.py. If either
 ; of those changes, this breaks quietly — hence tests/test_installer_script.py,

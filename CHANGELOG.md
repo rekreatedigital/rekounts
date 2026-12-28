@@ -7,11 +7,14 @@ The version string lives in one place — `rekounts/__init__.py` — and
 everything else (`pyproject.toml`, the `.exe` file properties) reads it from
 there.
 
-## [Unreleased]
+## [0.5.0] — 2026-12-28
+
+The first stable release since 0.4.3. It also brings everything listed under 0.4.4,
+which was only a preview.
 
 ### Nano: a faster model that mishears less, for English
 
-- **New under Settings → Model: Nano.** On 42 minutes of Filipino-accented
+- **New under Settings → Speech model: Nano.** On 42 minutes of Filipino-accented
   English it got 4.6 words in 100 wrong, where `small` got 6.2. It runs on your
   own computer like every other model and is 3 to 7 times faster.
 - **Long dictations no longer mean a long wait.** Nano prepares your text every
