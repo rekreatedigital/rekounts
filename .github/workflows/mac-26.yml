@@ -8,8 +8,7 @@ permissions:
   contents: read
   actions: read
 env:
-  BUILD: "52221268935"
-  SAME_CODE: "52220483188"
+  RELEASE: v0.5.3-mac-preview.1
 jobs:
   accept:
     strategy:
@@ -18,7 +17,7 @@ jobs:
     # Mac machines are scarce: never more than one of these on each kind of Mac.
     concurrency: {group: mac-26, cancel-in-progress: true}
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 50
+    timeout-minutes: 80
     env:
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -32,32 +31,40 @@ jobs:
       - name: Fetch the two apps, the speech clip, the virtual microphone and the test tools
         run: |
           arch=$(uname -m); mkdir -p new old out out-accept out-confirm out-paste out-update out-busy out-quiet; echo "parts: $(cat run-26.txt)"
-          # the final file if it exists already, otherwise the build before it: same code, other icon
-          (gh run download "$BUILD" --repo "$GITHUB_REPOSITORY" --name "Rekounts-macos-$arch-preview" --dir new && echo "$BUILD" > used.txt || (gh run download "$SAME_CODE" --repo "$GITHUB_REPOSITORY" --name "Rekounts-macos-$arch-preview" --dir new && echo "$SAME_CODE" > used.txt)) > out/setup-new.txt 2>&1 &
+          # exactly the file people download
+          gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "Rekounts-macos-$arch-preview.dmg" --pattern SHA256SUMS.txt --dir new > out/setup-new.txt 2>&1 &
           gh release download v0.5.2-mac-preview.1 --repo "$GITHUB_REPOSITORY" --pattern "Rekounts-macos-$arch-preview.dmg" --dir old > out/setup-old.txt 2>&1 &
           curl -sS --fail --location --retry 3 --output jfk.flac https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.0.3/tests/data/jfk.flac &
           brew install --cask blackhole-2ch > out/setup-blackhole.txt 2>&1 &
           python -m pip install -q pyobjc-framework-Quartz==11.1 pyobjc-framework-Cocoa==11.1 pyobjc-framework-ApplicationServices==11.1 sounddevice==0.4.7 numpy==1.26.4 > out/setup-pip.txt 2>&1 &
           wait
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$(cat used.txt)" --jq '"the app under test was built by run \(.id), \(.event) of \(.head_branch), commit \(.head_sha)"' | tee out/source.txt
+          (echo "the app under test is the published file of $RELEASE"; cd new && grep "$arch" SHA256SUMS.txt | shasum -a 256 -c -; shasum -a 256 *.dmg) 2>&1 | tee out/source.txt
           tail -n 3 out/setup-*.txt; ls -lR new old; ls -l jfk.flac
       - run: echo "PARTS=$(cat run-26.txt)" >> "$GITHUB_ENV"
-      - name: Start, permissions, dictation, late and own Cmd+V, quitting, icon
+      - name: Update from 0.5.2, dictation, late and own Cmd+V, quitting
         if: ${{ !cancelled() }}
-        timeout-minutes: 11
-        env: {E2E_OUT: out-first26}
-        run: mkdir -p out-first26; cp out/source.txt out-first26/; python -u mac26.py first 10 2>&1 | tee out-first26/log.txt
+        timeout-minutes: 14
+        env: {E2E_OUT: out-needed}
+        run: mkdir -p out-needed; cp out/source.txt out-needed/; python -u mac26.py needed 13 2>&1 | tee out-needed/log.txt
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: {name: "first26", path: "out-first26"}
-      - name: Update from the preview people have now, eight quits
+        with: {name: "needed", path: "out-needed"}
+      - name: A new person sets it up with visible clicks
         if: ${{ !cancelled() }}
-        timeout-minutes: 13
-        env: {E2E_OUT: out-second26}
-        run: mkdir -p out-second26; cp out/source.txt out-second26/; python -u mac26.py second 12 2>&1 | tee out-second26/log.txt
+        timeout-minutes: 9
+        env: {E2E_OUT: out-newuser}
+        run: mkdir -p out-newuser; cp out/source.txt out-newuser/; python -u mac26.py newuser 8 2>&1 | tee out-newuser/log.txt
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: {name: "second26", path: "out-second26"}
+        with: {name: "newuser", path: "out-newuser"}
+      - name: Eight quick quits, two texts in a row
+        if: ${{ !cancelled() }}
+        timeout-minutes: 7
+        env: {E2E_OUT: out-quits}
+        run: mkdir -p out-quits; cp out/source.txt out-quits/; python -u mac26.py quits 6 2>&1 | tee out-quits/log.txt
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: "quits", path: "out-quits"}
       - name: Pasting
         if: ${{ !cancelled() && contains(env.PARTS, 'paste') }}
         timeout-minutes: 10
