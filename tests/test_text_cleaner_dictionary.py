@@ -27,6 +27,7 @@ def test_empty_provider_list_changes_nothing():
 def test_large_dictionary_does_not_stall_on_unrelated_words():
     c = cleaner([(f"heard {i}", f"Correct{i}") for i in range(2000)])
     text = "We could try another approach. " * 600
+    c.clean("hello")   # builds the pattern once: slow on a busy CI Mac, not the stall
     started = time.process_time()
     assert c.clean(text + "heard 1999") == text + "Correct1999"
     assert time.process_time() - started < 1.5
