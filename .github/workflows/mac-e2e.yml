@@ -13,7 +13,7 @@ jobs:
   accept:
     strategy:
       fail-fast: false
-      matrix: {machine: [macos-15-intel]}
+      matrix: {machine: [macos-15]}
     # Mac machines are scarce: never more than one of these on each kind of Mac.
     concurrency: {group: "mac-e2e-${{ matrix.machine }}", cancel-in-progress: true}
     runs-on: ${{ matrix.machine }}

@@ -42,9 +42,18 @@ def late_program():
 
 
 def own_paste():
-    for wait in (0.3, 0.5, 0.8):
-        name = f"own-{wait}"; open_doc(name); old = f"old clipboard {name}"; took = words_come(talk()); time.sleep(wait); shortcut(KEY_V); time.sleep(2.5); text = textedit_text() or ""
-        check(f"own Cmd+V {wait} s after the words: the person gets what they had copied, once", took is not None and text.count(old) == 1 and words(text).count("fellow") == 1 and board() == old, f"{text!r}, clipboard {board()!r}")
+    """The person pastes what they had copied, soon after a dictation. gap = between pressing Command and pressing V."""
+    for wait, gap in ((0.3, 0.06), (0.5, 0.06), (0.8, 0.06), (0.5, 0.025)):
+        name = f"own-{wait}-{gap}"; open_doc(name); old = f"old clipboard {name}"; took = words_come(talk()); time.sleep(wait)
+        key(CMD, True, F_CMD); time.sleep(gap); key(KEY_V, True, F_CMD); time.sleep(0.05); key(KEY_V, False, F_CMD); time.sleep(0.04); key(CMD, False, 0); time.sleep(2.5); text = textedit_text() or ""
+        check(f"own Cmd+V {wait} s after the words, V {gap * 1000:.0f} ms after Command: the person gets what they had copied, once", took is not None and text.count(old) == 1 and words(text).count("fellow") == 1 and board() == old, f"{text!r}, clipboard {board()!r}")
+
+
+def own_copy():
+    """The person copies something new soon after a dictation. It must stay."""
+    for wait in (0.3, 0.7):
+        name = f"copy-{wait}"; open_doc(name); took = words_come(talk()); time.sleep(wait); shortcut(0); time.sleep(0.05); shortcut(8); time.sleep(2.5); text = textedit_text() or ""          # Cmd+A, Cmd+C
+        check(f"something new copied {wait} s after the words stays on the clipboard", took is not None and "fellow" in words(text) and board() == text.strip(), f"letter {text!r}, clipboard {board()!r}")
 
 
 def two_in_a_row():
@@ -57,19 +66,6 @@ def two_waiting():
     open_doc("waiting"); at = log_size(); first = talk(5.0); time.sleep(0.15); t = talk(1.6); early = textedit_text(); took = words_come(t, 2, 60); time.sleep(2); text, log = textedit_text() or "", log_from(at)
     say("in the letter when the second one ended:", repr(early), "| both there after", took); trace(log); held_up = re.findall(r"modifiers still held.*", log)
     check("a second dictation ends while the first is still being written: both arrive", took is not None and "old clipboard" not in text, repr(text)); check("the second one does not wait for a Command key nobody holds", not held_up, held_up); check("two waiting dictations: the old clipboard is back", board() == "old clipboard waiting", repr(board()))
-
-
-def stuck_command():
-    """Which way of sending Cmd+V leaves macOS believing that Command is still held? No Rekounts here, only macOS and TextEdit."""
-    quit_app(); Q = Quartz; private = Q.CGEventSourceCreate(Q.kCGEventSourceStatePrivate); TAPS = {"hid": Q.kCGHIDEventTap, "session": Q.kCGSessionEventTap, "annotated": Q.kCGAnnotatedSessionEventTap}
-    C = Q.kCGEventFlagMaskCommand          # what Rekounts sends: Command, but neither the left nor the right key
-    def send(source, tap, up_flags, release):
-        for code, down, flags in ((9, True, C), (9, False, up_flags)) + (((CMD, False, 0),) if release else ()):
-            e = Q.CGEventCreateKeyboardEvent(source, code, down); Q.CGEventSetFlags(e, flags); Q.CGEventPost(TAPS[tap], e)
-    for i, (name, how) in enumerate({"as today": (None, "hid", C, False), "V up without the Command flag": (None, "hid", 0, False), "private source": (private, "hid", C, False), "private source, V up without the flag": (private, "hid", 0, False), "session level": (None, "session", C, False), "last level": (None, "annotated", C, False), "with a Command release at the end": (None, "hid", C, True)}.items()):
-        open_doc(f"stuck-{i}"); lone(CTRL); time.sleep(0.4); before = held(); n = len(watcher()); send(*how); time.sleep(0.15); soon = held(); time.sleep(1.2); later = held()
-        say(f"{name}: arrived {'old clipboard' in (textedit_text() or '')} | Command held before {before[1]}, after 0.15 s {soon[1]}, after 1.4 s {later[1]} | flags {Quartz.CGEventSourceFlagsState(HID):#x} | events: {[re.sub(r' from_pid.*', '', x) for x in watcher()[n:]]}")
-    lone(CTRL); fresh("after-stuck")
 
 
 def quit_at_once():
@@ -162,7 +158,7 @@ def quits(times=8):
 
 
 if __name__ == "__main__":
-    steps = {"paste": (machine, microphone, prepare, ready, late_program, own_paste, stuck_command, two_in_a_row, two_waiting, quit_at_once), "busy": (watch_keys, how_late_is_textedit, busy_mac),
+    steps = {"paste": (machine, microphone, prepare, ready, late_program, own_paste, own_copy, two_in_a_row, two_waiting, quit_at_once), "busy": (watch_keys, how_late_is_textedit, busy_mac),
              "quiet": (watch_keys, nap_on, control_program, nap_and_lock, nap_and_idle, lock_screen, quits, still_allowed, many_locks)}[PART]
     for s in steps:
         if time.time() < END: step(s)
