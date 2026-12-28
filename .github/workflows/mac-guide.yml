@@ -28,6 +28,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
+      # Known fault of GitHub's Intel image with macOS 26 (actions/runner-images 14751): its icon service crashes all the time, and every program that asks for an icon hangs.
+      - name: Switch off the broken icon service of this test machine
+        timeout-minutes: 2
+        continue-on-error: true
+        run: |
+          a=com.apple.iconservices.iconservicesagent
+          for do in bootout disable; do perl -e 'alarm 40; exec @ARGV' launchctl $do gui/$UID/$a; echo "$do: $?"; done
+          pgrep -fl iconservicesagent || echo "the icon service is off"
+          killall Dock Finder || true
       - name: Fetch the two apps, the speech clip, the virtual microphone and the test tools
         run: |
           arch=$(uname -m); mkdir -p new old out out-accept out-confirm out-paste out-update out-busy out-quiet; echo "parts: $(cat run-guide.txt)"

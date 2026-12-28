@@ -273,7 +273,7 @@ def why_not():
 def machine_works():
     (OUT / "probe-1.txt").write_text(""); (OUT / "probe-2.txt").write_text("")
     if usable("1"): check("test setup: Apple's own programs show their windows on this Mac", True); return
-    why_not(); say("trying to wake the icon service"); sh("sudo killall -9 iconservicesd iconservicesagent; killall Dock; killall -9 TextEdit 'System Settings'"); time.sleep(8)
+    why_not(); sh("killall -9 TextEdit 'System Settings'"); time.sleep(20)
     if not check("test setup: Apple's own programs show their windows on this Mac", usable("2")): why_not(); finish(); say("NOTHING ABOUT REKOUNTS CAN BE TESTED HERE"); sys.stdout.flush(); os._exit(0)
 
 

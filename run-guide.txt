@@ -1,1 +1,1 @@
-the guide on macOS 26, Intel, second try: first check that windows work on that machine
+the guide on macOS 26, Intel, third try: without the broken icon service of that machine
