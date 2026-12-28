@@ -14,31 +14,45 @@ Open Apple menu → **About This Mac**:
 | Chip: Apple M1 or newer | `Rekounts-macos-arm64-preview.dmg` |
 | Processor: Intel | `Rekounts-macos-x86_64-preview.dmg` |
 
-Both require macOS 13 or newer. Automated checks ran on macOS 15 and 26, among
-them complete dictations into TextEdit on macOS 15, with both processors. Nobody
-has tried it by hand yet, and macOS 13 and 14 have not been tested. This is a Mac
-desktop app; it is not an iPhone or iPad app.
+Both require macOS 13 or newer. Automated checks, among them complete dictations
+into TextEdit, ran on macOS 15 and 26 with both processors. Nobody has tried it by
+hand yet, and macOS 13 and 14 have not been tested. This is a Mac desktop app; it
+is not an iPhone or iPad app.
 
 ## Install and open
 
-1. Open the downloaded `.dmg` file. Drag **Rekounts.app** onto **Applications**.
-2. Eject the disk image, then open Rekounts from Applications.
-3. If macOS says it could not verify Rekounts, choose **Done**, not Move to Trash.
-   If you trust the download, open **System Settings → Privacy & Security → Open
-   Anyway** for Rekounts. Confirm Open. Follow [Apple's current instructions](https://support.apple.com/en-us/102445).
+1. Open the downloaded `.dmg` file. Drag **Rekounts** onto **Applications**.
+2. Eject the disk image, then open Rekounts from Applications. macOS checks it
+   first ("Verifying Rekounts"). Let that finish; it can take a minute or two.
+3. macOS then says it could not verify Rekounts. Choose **Done**, not Move to
+   Trash. If you trust the download, allow it once:
+   - Open **System Settings → Privacy & Security**, scroll down to **Security**
+     and choose **Open Anyway** next to Rekounts.
+   - macOS asks once more. This time choose **Open Anyway**, not Done. (Apple's
+     instructions call this button **Open**.)
+   - Enter your Mac password.
+
+   ![The four windows in this order: Done, Open Anyway in System Settings, Open Anyway once more, your Mac password](img/mac-open-anyway.png)
+
+   The pictures are from macOS 26. See also [Apple's instructions](https://support.apple.com/en-us/102445).
    Managed Macs may not permit this exception. Do not disable macOS security
    globally or run Terminal commands to remove its checks.
 4. Wait for the first speech-model download (about 486 MB). The interface can
    take several minutes to appear. Later launches reuse that model.
-5. In Rekounts' Permissions window, choose **Allow…** for **Microphone** and
-   **Accessibility**, and switch Rekounts on where macOS asks for it. If macOS asks
-   about keystrokes instead of Accessibility, allow that, then choose **Allow…** for
-   Accessibility once more. Choose it for **Input Monitoring** too. macOS does not
-   always ask about that one; if nothing happens, carry on. If it offers to quit and
-   reopen Rekounts, choose **Later**. You can reopen Permissions from the menu-bar
-   icon.
-6. Quit and reopen Rekounts. If the hotkey does nothing then, choose **Open
-   Settings** next to Input Monitoring and switch Rekounts on there.
+5. Rekounts' Permissions window opens. Allow all three:
+   - **Input Monitoring**, for the hotkey: macOS asks about keystrokes by itself.
+     Choose **Open System Settings**, switch Rekounts on and enter your Mac
+     password. If macOS offers to quit and reopen Rekounts, choose **Later**.
+   - **Microphone**, to hear you: choose **Allow…**, then **Allow**.
+   - **Accessibility**, to insert your words: choose **Allow…**, then **Open
+     System Settings**, and switch Rekounts on. If macOS asks about keystrokes
+     instead, allow that first, then choose **Allow…** once more.
+
+   You can reopen Permissions from the menu-bar icon.
+6. Quit and reopen Rekounts. Until then Input Monitoring goes on saying **Needs
+   access**, even when you have switched it on. If the hotkey does nothing after
+   that, choose **Open Settings** next to Input Monitoring and switch Rekounts on
+   there.
 
 ## A short first test
 
@@ -70,18 +84,18 @@ macOS ties the three permissions to the exact build. After an update they still
 not help. So the old entries have to go first:
 
 1. Quit Rekounts from its menu-bar icon.
-2. Open the new `.dmg`, drag **Rekounts.app** onto **Applications** and choose
+2. Open the new `.dmg`, drag **Rekounts** onto **Applications** and choose
    **Replace**. Settings, history, notes and speech models stay; they are not
    inside the app.
 3. In **System Settings → Privacy & Security**, open **Accessibility**, select
    Rekounts and remove it with **−**. Do the same under **Input Monitoring**.
    macOS asks for your Mac password.
-4. Open Rekounts from Applications. If macOS blocks it, choose **Privacy & Security
-   → Open Anyway**, as the first time.
+4. Open Rekounts from Applications. macOS blocks the new version like the first
+   time. Choose **Done**, then **Open Anyway**, as in step 3 above.
 5. Its Permissions window opens by itself. Allow everything again, as in steps 5
    and 6 above.
 
-These steps were tried on macOS 15, on Apple Silicon and on Intel.
+These steps were tried on macOS 15 and 26, on Apple Silicon and on Intel.
 
 A microphone you connect while Rekounts is running is used after you quit and
 reopen it.

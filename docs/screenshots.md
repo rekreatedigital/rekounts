@@ -101,3 +101,11 @@ photographed:
 
 The tray icon is created and hidden before the event loop can paint it, so this
 is safe to run while the app itself is running.
+
+## The Mac guide
+
+`docs/img/mac-open-anyway.png` shows windows of macOS, not of the app, so no tool
+here can draw them. They were taken on a throwaway GitHub Mac with macOS 26 and an
+app downloaded for the test; only the captions and the red marks were added. When
+macOS changes these windows, take new ones the same way, never on somebody's own
+Mac.
