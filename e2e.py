@@ -680,15 +680,34 @@ def busy():
 
 
 def shared_clipboard():
-    """Another program reads the clipboard too, and needs a moment for it. What was copied before must still be there after a dictation."""
-    app = new_computer(); app.start("standard model"); notepad, = in_use(Notepad)
-    def beside(*how):
-        def talk(clip, picture=None): subprocess.Popen([sys.executable, "holder.py", *map(str, how)]); return hold(clip, picture=picture)
-        return talk
-    def one(name, *how): step(dictation, name, app, notepad, "second", SECOND, "09171234567", talk=beside(*how), enough=.8)
-    one("read after the paste, for 0.08 s", "after", .15, .08)
-    for i in (1, 2): one(f"read after the paste, for 0.25 s, no. {i}", "after", .15, .25)
-    for i in range(1, 7): one(f"read just before the paste, 0.15 s at a time, no. {i}", "before", .15, .05)
+    """Another program has the clipboard open just when the app needs it: once while the app saves what was copied, once while it puts that back.
+    Do the words arrive, and is the copied text still there afterwards?"""
+    app = new_computer(); app.start("standard model"); notepad, = in_use(Notepad); watch.target = notepad; table = []
+    def occupy(seconds):
+        """As another program does: open it, read a while, close it. Returns as soon as it is open."""
+        is_open = threading.Event()
+        def work():
+            while not u.OpenClipboard(None): time.sleep(.001)
+            is_open.set(); time.sleep(seconds); u.CloseClipboard()
+        if seconds: threading.Thread(target=work).start(); is_open.wait(5)
+    def while_saving(seconds):
+        """The words are ready, but the app waits with them as long as the hotkey is held for the next dictation (a silent one here). It goes on within 10 ms after the keys are up."""
+        hold("second"); time.sleep(.1); key("ctrl"); key("win"); time.sleep(6); occupy(seconds); key("win", False); key("ctrl", False)
+    def while_putting_back(seconds):
+        """The app puts it back 0.2 s after it has pasted."""
+        def work():
+            seen = u.GetClipboardSequenceNumber()
+            while u.GetClipboardSequenceNumber() == seen: time.sleep(.001)
+            time.sleep(.19); occupy(seconds)
+        t = threading.Thread(target=work, daemon=True); t.start(); hold("second")
+    for path, talk in (("saves", while_saving), ("puts it back", while_putting_back)):
+        for seconds in (0, .1, .3, .8):
+            name = f"clipboard busy for {seconds} s while the app {path}"; say(f"----- {name}"); notepad.clear(); copy("09171234567"); had = clipboard(); notepad.focus(); start, start_log = time.time(), LOG.stat().st_size
+            talk(seconds); wait_text(start, limit=30); time.sleep(1.5); text, now, log = notepad.text(), clipboard(), app.log(start_log); there = copied(); how = "typed" if "keystroke fallback" in log else "pasted"
+            for x in log.splitlines(): say("   log: " + x[:330])
+            check(f"{name}: the words arrive", like(text, SECOND) >= .8, f"{how}: {text!r}"); kept = check(f"{name}: what was copied is still there", now == had, f"on the clipboard: {there!r}")
+            table.append((seconds, path, how, "kept" if kept else "LOST", "yes" if re.search("clipboard|paste", log) else "no"))
+    say("   busy for | while the app | words were | copied text | a word about it in the log"); [say("   " + " | ".join(map(str, x))) for x in table]
 
 
 def slow_microphone(app, notepad):
