@@ -53,14 +53,30 @@ Avoid including private dictation. A fuller checklist is in
 
 The current app reports version **0.5.0**, published as `v0.5.0-mac-preview.1`.
 It has the same changes as the Windows release of that version, including the
-optional Nano model for English (Settings → Speech model). On a Mac, Nano has
-only been checked automatically, so tell us how it does with your voice. See
+optional Nano model for English (Settings → Speech model), which is also the
+faster one on a Mac ([measured](accuracy.md)). Tell us how it does with your
+voice. See
 [what's new](https://github.com/rekreatedigital/rekounts/releases/tag/v0.5.0).
 
-To update an existing Mac installation, quit Rekounts, drag the new app into
-Applications and choose Replace, then reopen it. Settings and history stay in
-your user data folder. Updating an ad-hoc signed preview may require granting
-permissions again.
+## Updating
+
+macOS ties the three permissions to the exact build. After an update they still
+**look** switched on, but they no longer work, and switching them off and on does
+not help. So the old entries have to go first:
+
+1. Quit Rekounts from its menu-bar icon.
+2. Open the new `.dmg`, drag **Rekounts.app** onto **Applications** and choose
+   **Replace**. Settings, history, notes and speech models stay; they are not
+   inside the app.
+3. In **System Settings → Privacy & Security**, open **Accessibility**, select
+   Rekounts and remove it with **−**. Do the same under **Input Monitoring**.
+4. Open Rekounts from Applications. If macOS blocks it, choose **Privacy & Security
+   → Open Anyway**, as the first time.
+5. Its Permissions window opens by itself. Choose **Allow…** for each of the three
+   and switch Rekounts on where macOS asks for it.
+6. Quit and reopen Rekounts.
+
+These steps were tried on macOS 15 on Apple Silicon.
 
 This preview is separate from the stable Windows download. **Check for Updates**
 opens a release page; it does not install an update itself, and the stable update
