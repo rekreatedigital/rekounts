@@ -44,6 +44,20 @@ more than the absolute numbers:
 | `distil-large-v3` | ~0.8× CPU | near top accuracy, better on a GPU |
 | `large-v3-turbo` | ~0.8× CPU | best accuracy — really wants a GPU |
 
+**On slower computers** both models take longer, and Nano stays ahead. The same
+recording, one model at a time, on small machines at GitHub (28 December 2026):
+
+| Computer | 5 s of speech: `small` / Nano | 11 s: `small` / Nano |
+| --- | --- | --- |
+| Windows, AMD EPYC 7763, 4 cores | 2.5 s / 0.4 s | 2.9 s / 0.8 s |
+| Windows, AMD EPYC 9V74, 4 cores | 1.9 s / 0.3 s | 2.2 s / 0.6 s |
+| Windows, Intel Xeon 8573C, 4 cores | 2.6 s / 0.3 s | 3.0 s / 0.7 s |
+| Mac, Apple M1 (virtual, 3 cores) | 2.6 s / 0.5 s | 3.3 s / 1.3 s |
+
+A longer dictation is mostly written while you still talk. After 36 seconds of
+speech, the wait on that M1 was 3.5 s with `small` and 2.4 s with Nano; on a virtual
+Intel Mac (i7-8700B, 4 cores) 4.1 s and 3.1 s.
+
 On CPU, `medium` and the large models take several seconds per dictation; they
 shine on a GPU. `small` is the default because it's a clear accuracy step up
 from `base` while still feeling instant on CPU.
