@@ -507,7 +507,7 @@ def new_computer(sound=True):
     if sound: step(microphone)
     setup = FILES / "Rekounts-Setup.exe"; want = dict(reversed(x.split()) for x in (FILES / "SHA256SUMS.txt").read_text().splitlines())[setup.name]; have = hashlib.sha256(setup.read_bytes()).hexdigest()
     check("this is the installer of the release", have == want, have[:16])
-    if PART not in ("administrator", "nowhere"):
+    if PART not in ("administrator", "nowhere", "privacy"):
         person = Person(); microphone_is("Allow")
     DATA = home() / "AppData/Roaming/Rekounts"; LOG = DATA / "logs/rekounts.log"
     shutil.copy(setup, SHARED); t = time.time(); code = begin(f'"{SHARED / setup.name}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART', 300)
@@ -663,9 +663,19 @@ def late():
     step(dictation, "microphone plugged in after the start", app, notepad, "jfk", JFK, "Copied before")
     if PART == "late-named": return
     app.stop(); app.start("started again, now with the microphone"); step(dictation, "after a new start of the app", app, notepad, "jfk", JFK, "Copied before")
-    microphone_is("Deny"); time.sleep(2); notepad.clear(); log = try_it("Windows does not let programs use the microphone", "second")
-    check("microphone not allowed: the app says something useful", re.search("icrophone|No speech", log), log[-300:])
-    microphone_is("Allow"); time.sleep(2); step(dictation, "microphone allowed again", app, notepad, "jfk", JFK, "Copied before")
+
+
+def privacy():
+    """Windows' own switch, "Let desktop apps access your microphone", off and on again. For the user who is signed in here, an administrator:
+    for a second user it had no effect."""
+    app = new_computer(); app.start("standard model"); notepad, = in_use(Notepad); watch.target = notepad
+    step(dictation, "microphone allowed", app, notepad, "jfk", JFK, "Copied before"); microphone_is("Deny"); time.sleep(3); notepad.clear()
+    import sounddevice as sd; sd._terminate(); sd._initialize(); say("what a program sees now: " + (str(sd.query_devices()) or "no sound devices")); rows, start_log = len(history()), LOG.stat().st_size; notepad.focus()
+    hold("second", picture="microphone switched off 1 talking"); time.sleep(1); shot("microphone switched off 2 after"); time.sleep(7); log = app.log(start_log); text = notepad.text()
+    for x in log.splitlines(): say("   log: " + x[:330])
+    if check("set-up: the switch works, nothing is heard", not text, repr(text)): check("microphone switched off: the app says something, writes nothing and keeps running", re.search("icrophone|No speech", log) and len(history()) == rows and app.running(), log[-300:])
+    microphone_is("Allow"); time.sleep(11); step(dictation, "microphone allowed again", app, notepad, "jfk", JFK, "Copied before")
+    app.stop(); app.start("started again"); step(dictation, "microphone allowed again, after a new start of the app", app, notepad, "jfk", JFK, "Copied before")
 
 
 def long():
@@ -685,7 +695,7 @@ def administrator_part():
     step(dictation, "Notepad", app, notepad, "jfk", JFK, "09171234567"); step(dictation, "web page", app, edge, "physics", PHYSICS, "Old text: keep me! Ñandú 50%")
 
 
-def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part, "nowhere": nowhere, "lost-key": lost_key}[PART]()
+def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part, "nowhere": nowhere, "lost-key": lost_key, "privacy": privacy}[PART]()
 
 
 try: main()
