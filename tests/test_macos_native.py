@@ -259,6 +259,14 @@ def test_modifiers_down_reads_the_real_key_state(backend):
     assert backend.modifiers_down() in (True, False)
 
 
+def test_the_right_mouse_button_can_be_asked_for():
+    """right_button_down() answers False if a name is wrong, so ask here directly."""
+    import Quartz
+    assert Quartz.CGEventSourceButtonState(
+        Quartz.kCGEventSourceStateHIDSystemState,
+        Quartz.kCGMouseButtonRight) in (True, False)
+
+
 def test_foreground_window_reads_the_real_frontmost_app(backend):
     hwnd = backend.foreground_window()
     assert hwnd is None or isinstance(hwnd, int)
@@ -284,6 +292,15 @@ def test_the_clipboard_round_trips_through_real_nspasteboard(backend):
         backend.set_clipboard_text("clobbered")
         # clearContents bumps changeCount; the restore-skip gate depends on it.
         assert backend.clipboard_sequence() > first
+
+        # Borrowing is all of that in one call. Not while a key is down, though.
+        from rekounts.text_inserter import _NotReady
+        before = backend.clipboard_sequence()
+        with pytest.raises(_NotReady):
+            backend.borrow_clipboard("a dictation", lambda: False)
+        assert backend.clipboard_sequence() == before
+        assert backend.borrow_clipboard("a dictation", lambda: True)
+        assert backend.clipboard_sequence() > before
 
         backend.restore_clipboard(snapshot)
         import AppKit

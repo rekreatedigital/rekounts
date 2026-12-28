@@ -16,6 +16,7 @@ from rekounts.text_inserter import (
     InsertResult,
     TextInserter,
     _KEYSTROKE_SAFE_CHARS,
+    _NotReady,
     _NullBackend,
     _WaitBudget,
 )
@@ -94,6 +95,13 @@ class FakeBackend:
         if self.fail_set_text:
             raise RuntimeError("clipboard busy")
         self.set_text = text
+
+    def borrow_clipboard(self, text, ready):
+        saved = self.backup_clipboard()
+        if not ready():
+            raise _NotReady
+        self.set_clipboard_text(text)
+        return saved
 
     # input
     def send_paste(self):
@@ -217,68 +225,12 @@ def test_a_failed_restore_does_not_mask_the_paste_failure():
     assert be.calls == ["backup", "set_text", "paste", "restore", "type"]
 
 
-@pytest.fixture
-def clock(monkeypatch):
-    """Time that passes only when somebody waits."""
-    now = [0.0]
-
-    class Time:
-        monotonic = staticmethod(lambda: now[0])
-
-        @staticmethod
-        def sleep(seconds):
-            now[0] += seconds
-
-    monkeypatch.setattr("rekounts.text_inserter.time", Time)
-    return now
-
-
-def _busy(be, clock, step, meanwhile=lambda: None, seconds=0.5):
-    """Another program holds the clipboard, and the user carries on meanwhile."""
-    do = getattr(be, step)
-
-    def wait_then_do(*args):
-        clock[0] += seconds
-        meanwhile()
-        return do(*args)
-    setattr(be, step, wait_then_do)
-
-
-@pytest.mark.parametrize("step", ["backup_clipboard", "set_clipboard_text"])
-def test_the_paste_waits_for_a_dictation_that_began_meanwhile(clock, step):
-    """Ctrl+V while the hotkey is held is Win+Ctrl+V: the words never arrived."""
-    ins, be = make()
-    _busy(be, clock, step, lambda: be._mods.extend([True] * 5))
-    keys_held = []
-    paste = be.send_paste
-    be.send_paste = lambda: (keys_held.append(be.modifiers_down()), paste())
-    assert ins.insert("hello") == InsertResult.PASTED
-    assert keys_held == [False]
-    assert be.calls == ["backup", "set_text", "paste", "restore"]
-
-
-@pytest.mark.parametrize("step", ["backup_clipboard", "set_clipboard_text"])
-def test_no_paste_into_a_window_that_came_up_meanwhile(clock, step):
-    ins, be = make()
-    _busy(be, clock, step, lambda: setattr(be, "_hwnd", 200))
-    assert ins.insert("hello") == InsertResult.NO_TARGET
-    assert be.calls == ["backup", "set_text", "restore"]
-    assert be.restored == be.backup_returns
-
-
-def test_what_was_copied_meanwhile_is_not_pasted_as_the_dictation(clock):
-    ins, be = make(seq_values=[10, 11, 11])
-    _busy(be, clock, "set_clipboard_text")
+def test_keys_that_keep_going_down_cannot_hold_the_words_up_for_good():
+    # What happens to the clipboard over time is in test_borrowed_clipboard.py.
+    ins, be = make(modifier_sequence=[False, True] * 5)    # up, then down once more
     assert ins.insert("hello") == InsertResult.TYPED
     assert be.typed == ["hello"]
-    assert be.calls == ["backup", "set_text", "type"]    # and the new copy stays
-
-
-def test_a_key_that_stays_down_is_waited_for_only_once(clock, caplog):
-    ins, be = make()
-    be.modifiers_stuck = True
-    assert ins.insert("hello") == InsertResult.PASTED
-    assert caplog.text.count("still held") == 1
+    assert "set_text" not in be.calls
 
 
 def _raising(be, label, exc):

@@ -88,6 +88,32 @@ def test_cues_come_back_once_there_is_a_loudspeaker(caplog):
     assert caplog.text.count("audio cue failed") == 2
 
 
+def test_two_cues_in_a_row_that_fail_are_one_line_in_the_log(caplog):
+    """The stop sound failed before the start sound had noted that it was fine."""
+    caplog.set_level("INFO", logger="rekounts.sounds")
+    queued = []
+    s, backend = make(enabled=True, spawn=queued.append)
+    lock = s._play_lock
+
+    class OtherThreadGoesNext:
+        def __enter__(self):
+            lock.acquire()
+
+        def __exit__(self, *exc):
+            lock.release()
+            if queued:
+                backend.fail = True             # unplugged after the start sound
+                queued.pop(0)()
+
+    s._play_lock = OtherThreadGoesNext()
+    s.start_cue()
+    s.stop_cue()
+    queued.pop(0)()
+    s.start_cue()
+    queued.pop(0)()
+    assert caplog.text.count("audio cue failed") == 1
+
+
 def test_pending_cues_are_capped_then_accepted_again():
     queued = []
     s, backend = make(enabled=True, spawn=queued.append)

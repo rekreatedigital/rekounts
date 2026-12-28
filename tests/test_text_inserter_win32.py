@@ -24,6 +24,7 @@ guarantees were derived from.
 """
 
 import sys
+import types
 
 import pytest
 
@@ -63,7 +64,7 @@ class _Clipboard:
 
     def __init__(self, held=None):
         self.data, self.names = dict(held or {}), {}
-        self.changes = 0
+        self.changes = self.changes_at_opening = 0
         self.busy = 0           # how many more tries another program holds it for
         self.copied_meanwhile = None
 
@@ -73,9 +74,14 @@ class _Clipboard:
             if self.copied_meanwhile and not self.busy:
                 self.data, self.changes = self.copied_meanwhile, self.changes + 1
             raise OSError("access denied")
+        self.changes_at_opening = self.changes
 
     def CloseClipboard(self):
-        pass
+        # Measured on Windows Server 2025 and 2022: the number goes up by 1 when it is
+        # emptied, by 1 for each kind of data, and by 3 more when it is closed after
+        # that. One read any earlier is not the one we find later.
+        if self.changes != self.changes_at_opening:
+            self.changes += 3
 
     def EmptyClipboard(self):
         self.data = {}
@@ -86,6 +92,7 @@ class _Clipboard:
         # in them and uses that as an address: "7" kills the whole process.
         assert isinstance(handle, int), "only a memory handle is safe here"
         self.data[fmt] = win32clipboard.GetGlobalMemory(handle)
+        self.changes += 1
 
     def GetClipboardDataHandle(self, fmt):
         return fmt
@@ -170,6 +177,18 @@ def test_what_is_copied_while_we_wait_stays(shared):
     shared._clip.busy, shared._clip.copied_meanwhile = 25, new
     shared.restore_clipboard(before)
     assert shared._clip.data == new
+
+
+@pytest.mark.parametrize("swapped, button", [(False, 0x02), (True, 0x01)])
+def test_the_right_mouse_button_is_the_one_that_opens_the_menu(backend, swapped, button):
+    # GetAsyncKeyState means the button on the right hand side, not what it does.
+    held = set()
+    backend._user32 = types.SimpleNamespace(
+        GetSystemMetrics=lambda which: int(swapped and which == 23),
+        GetAsyncKeyState=lambda key: -0x8000 if key in held else 0)
+    assert backend.right_button_down() is False
+    held.add(button)
+    assert backend.right_button_down() is True
 
 
 def test_a_clipboard_that_never_gets_free_does_not_hang_the_app(backend):
@@ -356,8 +375,7 @@ class _StubClipboard:
         self.text = None
 
     def install(self, backend):
-        backend.set_clipboard_text = self._set
-        backend.backup_clipboard = lambda: {}
+        backend.borrow_clipboard = lambda text, ready: self._set(text)
         backend.restore_clipboard = lambda snap: None
         backend.clipboard_sequence = lambda: 1
         backend.send_paste = lambda: None

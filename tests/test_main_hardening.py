@@ -56,17 +56,34 @@ def test_quitting_lets_the_last_dictation_arrive():
         state.name = "PROCESSING"
 
     controller = types.SimpleNamespace(
-        stop_recording=stop, sm=types.SimpleNamespace(state=state))
+        stop_recording=stop, sm=types.SimpleNamespace(state=state),
+        inserter=types.SimpleNamespace(finish=lambda: calls.append("clipboard")))
     app_main._finish_last_dictation(controller, process_events)
-    # The final round delivers words that were still queued for the note pad.
-    assert calls == ["stop", "events", "events", "events"]
+    # The final round delivers words that were still queued for the note pad. And
+    # what had been copied goes back on the clipboard before the app is gone.
+    assert calls == ["stop", "events", "events", "events", "clipboard"]
 
 
 def test_quitting_does_not_wait_forever():
     controller = types.SimpleNamespace(
         stop_recording=lambda: None,
-        sm=types.SimpleNamespace(state=types.SimpleNamespace(name="PROCESSING")))
+        sm=types.SimpleNamespace(state=types.SimpleNamespace(name="PROCESSING")),
+        inserter=types.SimpleNamespace(finish=lambda: None))
     app_main._finish_last_dictation(controller, lambda: None, limit=0.05)
+
+
+@pytest.mark.parametrize("platform, at_once", [("darwin", True), ("win32", False)])
+def test_a_mac_ends_the_app_without_taking_the_engine_apart(
+        monkeypatch, preserve_root_logging, platform, at_once):
+    # Quit while the speech engine was still loading: "Rekounts quit unexpectedly".
+    left = []
+    monkeypatch.setattr(app_main.sys, "platform", platform)
+    monkeypatch.setattr(app_main.os, "_exit", lambda code: left.append(code))
+    monkeypatch.setattr(app_main.logging, "shutdown", lambda: left.append("log"))
+    with pytest.raises(SystemExit) as exc:      # the pretend _exit comes back
+        app_main._leave(3)
+    assert exc.value.code == 3
+    assert left == (["log", 3] if at_once else [])
 
 
 @pytest.fixture

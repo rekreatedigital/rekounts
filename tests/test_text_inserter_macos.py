@@ -31,10 +31,12 @@ class FakeQuartz:
     kCGEventFlagMaskCommand = 1 << 20
     kCGHIDEventTap = 0
     kCGEventSourceStateHIDSystemState = 1
+    kCGMouseButtonRight = 1
 
     def __init__(self):
         self.posted = []
         self.keys_down = set()
+        self.buttons_down = set()
 
     def CGEventCreateKeyboardEvent(self, source, keycode, down):
         return FakeEvent(keycode, down)
@@ -50,6 +52,9 @@ class FakeQuartz:
 
     def CGEventSourceKeyState(self, state, keycode):
         return keycode in self.keys_down
+
+    def CGEventSourceButtonState(self, state, button):
+        return button in self.buttons_down
 
 
 class FakePasteboardItem:
@@ -162,6 +167,14 @@ def test_modifiers_down_polls_the_modifier_keycodes():
     assert b.modifiers_down() is True
     q.keys_down = {62}          # right Control held
     assert b.modifiers_down() is True
+
+
+def test_right_button_down():
+    b, q, _ = make_backend()
+    q.buttons_down = {0}               # the left one
+    assert b.right_button_down() is False
+    q.buttons_down = {1}
+    assert b.right_button_down() is True
 
 
 def test_clipboard_sequence_is_change_count():

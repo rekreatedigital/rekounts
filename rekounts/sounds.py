@@ -310,8 +310,8 @@ class Sounds:
         self._backend = backend
         # Injectable so tests can run cues synchronously instead of racing threads.
         self._spawn = spawn or _spawn
-        self._play_lock = threading.Lock()   # Beep blocks; play one cue at a time
-        self._guard = threading.Lock()       # protects _pending / _failing
+        self._play_lock = threading.Lock()   # one cue at a time; protects _failing
+        self._guard = threading.Lock()       # protects _pending
         self._pending = 0
         self._failing = False                # the last cue could not be played
 
@@ -345,16 +345,15 @@ class Sounds:
         self._spawn(lambda: self._run(tones))
 
     def _run(self, tones):
-        error = None
-        try:
-            with self._play_lock:
+        with self._play_lock:
+            try:
                 self._backend.play(tones)
-        except Exception as e:
-            error = e
+                self._failing = False
+            except Exception as e:
+                # No loudspeaker right now. The next cue tries again, because a headset
+                # may be connected later; the log hears of it once, not every time.
+                if not self._failing:
+                    log.info("audio cue failed (%s); trying again at the next one", e)
+                self._failing = True
         with self._guard:
             self._pending -= 1
-            # No loudspeaker right now. The next cue tries again, because a headset
-            # may be connected later; the log hears of it once, not every time.
-            first, self._failing = not self._failing, error is not None
-        if error is not None and first:
-            log.info("audio cue failed (%s); trying again at the next one", error)
