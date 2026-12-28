@@ -35,17 +35,9 @@ jobs:
           python -m pip install -q pyobjc-framework-Quartz==11.1 pyobjc-framework-Cocoa==11.1 pyobjc-framework-ApplicationServices==11.1 sounddevice==0.4.7 numpy==1.26.4 > out/setup-pip.txt 2>&1 &
           wait
           tail -n 3 out/setup-*.txt; ls -lR new old; ls -l jfk.flac
-      - name: A new user, then the update by the published steps
-        timeout-minutes: 8
-        run: python -u final.py first 2>&1 | tee out/log.txt
+      - name: Behind the lock screen, and back
+        timeout-minutes: 11
+        run: python -u behind.py 2>&1 | tee out/log.txt
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "first-${{ matrix.machine }}", path: out}
-      - name: A key release that never arrives, then Nano
-        if: ${{ !cancelled() }}
-        timeout-minutes: 6
-        env: {E2E_OUT: out2}
-        run: python -u final.py second 2>&1 | tee out2/log.txt
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: "second-${{ matrix.machine }}", path: out2}
+        with: {name: "behind-${{ matrix.machine }}", path: out}
