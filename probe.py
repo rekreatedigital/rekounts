@@ -1,23 +1,27 @@
-"""Set-up only, no Rekounts: a second microphone, a new default, an unplugged one."""
-import ctypes, sound, subprocess, sys, time
-import numpy as np, sounddevice as sd
-def say(t): print(t, flush=True)
+"""Set-up only, no Rekounts: a second microphone from another maker's driver, a new default, one unplugged and plugged in again."""
+import ctypes, subprocess, time
+from pathlib import Path
+from PIL import ImageGrab
+import sound
+Path("out").mkdir(exist_ok=True); m = ctypes.WinDLL("winmm"); T0 = time.time()
+class Caps(ctypes.Structure): _fields_ = [("a", ctypes.c_ushort), ("b", ctypes.c_ushort), ("c", ctypes.c_uint), ("name", ctypes.c_wchar * 32), ("d", ctypes.c_uint), ("e", ctypes.c_ushort), ("f", ctypes.c_ushort)]
+m.waveInGetDevCapsW.argtypes = [ctypes.c_size_t, ctypes.POINTER(Caps), ctypes.c_uint]; m.waveInMessage.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_size_t]
+def say(t): print(f"[{time.time() - T0:5.1f}] {t}", flush=True)
+def running_program():
+    """What this program, already running, hears from Windows: names, and which one is the default."""
+    names = []
+    for i in range(m.waveInGetNumDevs()): c = Caps(); m.waveInGetDevCapsW(i, ctypes.byref(c), ctypes.sizeof(c)); names.append(c.name)
+    d, s = ctypes.c_uint(99), ctypes.c_uint(); m.waveInMessage(ctypes.c_void_p(-1), 0x2015, ctypes.addressof(d), ctypes.addressof(s)); return names, d.value
 def show(what):
-    say(f"\n=== {what}"); [say("   " + " | ".join(map(str, e))) for e in sound.endpoints()]; say(sound.programs_see()); m = ctypes.WinDLL("winmm"); say(f"this running program counts {m.waveInGetNumDevs()} microphones")
-def hear(play_on, listen_to):
-    """Fresh program: a tone on one device, listened to on another. Level 0 = silence."""
-    code = f"import numpy as np, sounddevice as s; t=np.arange(48000*2)/48000; s.default.device=({listen_to!r},{play_on!r}); a=s.playrec((.4*np.sin(2*np.pi*440*t)).astype('float32'),samplerate=48000,channels=1,blocking=True); print(round(float(np.sqrt((a[24000:]**2).mean())),3))"
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True); return (r.stdout or r.stderr[-160:]).strip().replace("\n", " ")
-show("one sound card"); first = [e for e in sound.endpoints() if e[1] == 1]
-say("\na second one: " + sound.second_card()); time.sleep(5); show("two sound cards")
-new = [e for e in sound.endpoints() if e[1] == 1 and e[3] not in [f[3] for f in first]]; say(f"new: {[(e[0], e[4]) for e in new]}")
-mic2 = next((e for e in new if e[0] == "in"), None); out2 = next((e for e in new if e[0] == "out" and "16" not in e[4]), None); mic1 = next(e for e in first if e[0] == "in"); out1 = next(e for e in first if e[0] == "out" and e[2])
-if mic2 and out2:
-    say("make it the default: " + sound.make_default(mic2[3]) + " " + sound.make_default(out2[3])); time.sleep(2); show("the second one is the default")
-    names = [d["name"] for d in sd.query_devices()]
-    for o in (out1, out2):
-        for m in (mic1, mic2): say(f"   played on {o[4]!r}, heard on {m[4]!r}: " + hear(o[4] + ", Windows DirectSound", m[4] + ", Windows DirectSound"))
-for e in filter(None, (mic2, mic1)): say(f"\nunplug {e[4]}: " + sound.unplug(e[3])); time.sleep(1.5)
-show("no microphone, the sound cards stay")
-r = subprocess.run([sys.executable, "-c", "import sounddevice as s; s.InputStream(samplerate=16000, channels=1)"], capture_output=True, text=True); say("a program that opens the default microphone now gets: " + (r.stderr.strip().splitlines() or ["no error"])[-1])
-say("\nplug in again: " + sound.plug_in(mic1[3])); time.sleep(1.5); show("plugged in again")
+    say(f"=== {what}"); [print("   " + " | ".join(map(str, e))) for e in sound.endpoints() if e[0] == "in"]; say(f"a running program sees {running_program()}")
+mics = lambda: {e[3]: e for e in sound.endpoints() if e[0] == "in" and e[1] == 1}
+show("one sound card"); cable = next(iter(mics().values())); exe = next(Path("second").rglob("*.exe")).resolve()
+say(sound.ps(f"$s=Get-AuthenticodeSignature '{exe}'; \"$($s.Status) $($s.SignerCertificate.Subject)\"; if ($s.Status -eq 'Valid') {{ $s.SignerCertificate | Export-Certificate -FilePath maker.cer | Out-Null; Import-Certificate maker.cer -CertStoreLocation Cert:\\LocalMachine\\TrustedPublisher | Out-Null }}"))
+t = time.time()
+try: say(f"its set-up ended with {subprocess.run([str(exe), '-i', '-h'], timeout=75).returncode} after {time.time() - t:.0f} s")
+except subprocess.TimeoutExpired: say("its set-up still runs after 75 s")
+ImageGrab.grab().save("out/setup.png"); time.sleep(4); show("after the second set-up"); new = [e for i, e in mics().items() if i != cable[3]]; say(f"new microphones: {[e[4] for e in new]}")
+if new:
+    say(f"make {new[0][4]} the default: " + sound.make_default(new[0][3])); show("the new one is the default"); say("back: " + sound.make_default(cable[3])); show("the old one is the default again")
+t = time.time(); say("unplug the cable: " + sound.unplug(cable[3])); say(f"   took {time.time() - t:.1f} s"); show("cable unplugged"); t = time.time(); say("plug it in again: " + sound.plug_in(cable[3])); say(f"   took {time.time() - t:.1f} s"); show("cable plugged in again")
+if new: say("make the cable the default: " + sound.make_default(cable[3])); show("at the end"); print(sound.programs_see())

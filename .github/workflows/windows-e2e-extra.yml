@@ -1,7 +1,5 @@
 name: windows-e2e-extra
-on:
-  push:
-    branches: [test/windows-e2e-0.5.0]
+on: workflow_dispatch      # waits for the next version
 permissions:
   contents: read
 concurrency:
