@@ -334,3 +334,32 @@ def test_policy_diverts_text_away_from_keystrokes(backend):
     assert ins.insert(text) == InsertResult.PASTED
     assert backend.sent == []              # nothing was typed at all
     assert stub.text == text
+
+
+# ---------------------------------------------------------------------------
+# Who may type into whom: administrator windows
+# ---------------------------------------------------------------------------
+def test_the_app_knows_whether_it_runs_as_administrator(backend):
+    """It never did: Windows refused the question, the app took that for a no,
+    and on a computer where everything runs as administrator no text arrived."""
+    import ctypes
+
+    ours = backend._token_is_elevated(backend._kernel32.GetCurrentProcess())
+
+    assert ours is not None, "Windows refused to say"
+    assert ours == bool(ctypes.windll.shell32.IsUserAnAdmin())
+    assert backend._self_elevated() == ours
+
+
+@pytest.mark.parametrize("we, they, blocked", [
+    (False, False, False), (False, True, True), (True, True, False),
+    (True, False, False), (False, None, False)])
+def test_only_an_administrator_window_above_us_is_out_of_reach(
+        backend, monkeypatch, we, they, blocked):
+    import os
+
+    monkeypatch.setattr(backend, "_pid_of_window", lambda hwnd: os.getpid())
+    monkeypatch.setattr(backend, "_self_elevated", lambda: we)
+    monkeypatch.setattr(backend, "_token_is_elevated", lambda process: they)
+
+    assert backend.is_blocked(4242) is blocked
