@@ -1,9 +1,9 @@
 """A whole dictation the way a person does it: microphone, hotkey, speech, text in another program.
 
 Throwaway check for one release. It presses keys, moves the mouse and changes the clipboard, so it only
-runs on GitHub's throwaway computers.        usage: e2e.py <folder with the downloads>
+runs on GitHub's throwaway computers.        usage: e2e.py <folder with the downloads> user|administrator
 """
-import ctypes, difflib, hashlib, http.server, json, os, re, sqlite3, subprocess, sys, threading, time, traceback, wave
+import ctypes, difflib, hashlib, http.server, json, os, re, secrets, shutil, sqlite3, subprocess, sys, threading, time, traceback, wave
 from ctypes import wintypes as w
 from pathlib import Path
 
@@ -29,9 +29,9 @@ import winsound
 from PIL import ImageGrab
 
 FILES = Path(sys.argv[1]).resolve(); OUT = Path("out").resolve(); OUT.mkdir(exist_ok=True)
-DATA = Path(os.environ["APPDATA"]) / "Rekounts"; LOG = DATA / "logs/rekounts.log"
-MENU = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs"
-T0 = time.time(); checks, stories = [], []
+SHARED = Path(os.environ["PUBLIC"]) / "e2e"; SHARED.mkdir(exist_ok=True)
+DATA = LOG = Path("not known yet")
+MODE = sys.argv[2]; T0 = time.time(); checks, stories = [], []
 
 
 def say(text): print(f"[{time.time() - T0:6.1f}] {text}", flush=True)
@@ -54,7 +54,7 @@ def ps(command, timeout=90):
 
 
 # --- Windows -------------------------------------------------------------------------------------------------
-u, k = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+u, k, adv = (ctypes.WinDLL(n, use_last_error=True) for n in ("user32", "kernel32", "advapi32"))
 EACH = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 for lib, name, result, *args in (
         (u, "GetForegroundWindow", w.HWND), (u, "SetForegroundWindow", w.BOOL, w.HWND), (u, "GetClassNameW", ctypes.c_int, w.HWND, w.LPWSTR, ctypes.c_int),
@@ -125,6 +125,53 @@ def in_front():
     h = u.GetForegroundWindow(); return h and (h, label(h, u.GetClassNameW), label(h)[:60], Path(exe_of(h)).name)
 
 
+class STARTUP(ctypes.Structure):
+    _fields_ = [("cb", w.DWORD), ("r", w.LPWSTR), ("desktop", w.LPWSTR), ("title", w.LPWSTR), *[(n, w.DWORD) for n in ("x", "y", "xs", "ys", "xc", "yc", "fill", "flags")], ("show", w.WORD), ("cb2", w.WORD), ("r2", w.LPVOID), ("i", w.HANDLE), ("o", w.HANDLE), ("e", w.HANDLE)]
+class STARTED(ctypes.Structure): _fields_ = [("process", w.HANDLE), ("thread", w.HANDLE), ("pid", w.DWORD), ("tid", w.DWORD)]
+adv.CreateProcessWithLogonW.argtypes = [w.LPCWSTR] * 3 + [w.DWORD, w.LPCWSTR, w.LPWSTR, w.DWORD, w.LPVOID, w.LPCWSTR, ctypes.POINTER(STARTUP), ctypes.POINTER(STARTED)]
+adv.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]; adv.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD, ctypes.POINTER(w.DWORD)]
+
+
+class Person:
+    """Somebody with a normal Windows account. On GitHub's computers every program runs as administrator; at home
+    neither Rekounts nor Notepad does. So Rekounts and the other programs are installed and started by this user."""
+    name = "tester"
+
+    def __init__(self):
+        self.password = "Aa1!" + secrets.token_hex(5); subprocess.run(["net", "user", self.name, self.password, "/add"], check=True, capture_output=True)
+        self.run("ping.exe -n 1500 127.0.0.1", hidden=True)                                      # makes Windows create the user's folders, and keeps their settings open
+        self.sid = ps(f"(Get-LocalUser {self.name}).SID.Value"); self.home = Path(ps(f"(Get-CimInstance Win32_UserProfile|?{{$_.SID -eq '{self.sid}'}}).LocalPath"))
+        say(f"an ordinary user: {self.home}, member of: " + ps(f"(Get-LocalGroup|?{{(Get-LocalGroupMember $_ -ErrorAction SilentlyContinue).SID.Value -contains '{self.sid}'}}).Name -join ', '"))
+
+    def run(self, command, hidden=False, limit=None):
+        s, p = STARTUP(), STARTED(); s.cb = ctypes.sizeof(s)
+        if hidden: s.flags, s.show = 1, 0
+        if not adv.CreateProcessWithLogonW(self.name, ".", self.password, 1, None, ctypes.create_unicode_buffer(command), 0, None, str(SHARED), ctypes.byref(s), ctypes.byref(p)): raise ctypes.WinError(ctypes.get_last_error())
+        if limit is None: return p.pid
+        if k.WaitForSingleObject(p.process, limit * 1000): raise TimeoutError(command[:60])
+        c = w.DWORD(); k.GetExitCodeProcess(p.process, ctypes.byref(c)); return c.value
+
+
+def owner(pid): return ps(f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'|Invoke-CimMethod -MethodName GetOwner).User")
+
+
+def administrator(pid):
+    """Does this program have administrator rights? True, False, or None when Windows does not tell us."""
+    p, t, e, n = k.OpenProcess(0x1000, False, pid), w.HANDLE(), w.DWORD(), w.DWORD()
+    if not p or not adv.OpenProcessToken(p, 8, ctypes.byref(t)): return None
+    return bool(e.value) if adv.GetTokenInformation(t, 20, ctypes.byref(e), 4, ctypes.byref(n)) else None
+
+
+person = None
+def home(): return person.home if person else Path(os.environ["USERPROFILE"])
+
+
+def begin(command, limit=None):
+    """Start a program as the ordinary user, or as ourselves (administrator) when there is none."""
+    if person: return person.run(command, limit=limit)
+    return subprocess.run(command, timeout=limit).returncode if limit else subprocess.Popen(command).pid
+
+
 # --- the clipboard, looked at from outside --------------------------------------------------------------------
 KINDS = {1: "TEXT", 7: "OEMTEXT", 8: "DIB", 13: "UNICODETEXT", 15: "FILES", 16: "LOCALE", 17: "DIBV5"}
 
@@ -175,8 +222,8 @@ class Notepad(Target):
     name = "Notepad"
 
     def open(self):
-        subprocess.Popen(["notepad.exe"])
-        self.hwnd = wait("Notepad", lambda: next((h for h in windows() if label(h, u.GetClassNameW) == "Notepad"), None)); time.sleep(1.5)
+        old = windows(); begin("notepad.exe")
+        self.hwnd = wait("Notepad", lambda: next((h for h in windows() if h not in old and label(h, u.GetClassNameW) == "Notepad"), None)); time.sleep(1.5)
         self.field = wait("Notepad's text field", lambda: next((h for h in windows(self.hwnd) if label(h, u.GetClassNameW) in ("Edit", "RichEditD2DPT")), None))
         exe = exe_of(self.hwnd); say(f"Notepad: {exe}, version " + ps(f"(Get-Item '{exe}').VersionInfo.FileVersion") + f", field {label(self.field, u.GetClassNameW)}"); return self
 
@@ -189,7 +236,7 @@ class Window(Target):
     name = "a small Python program"
 
     def open(self):
-        self.file = OUT / "window.txt"; subprocess.Popen([sys.executable, __file__, "--window", str(self.file)])
+        self.file = SHARED / "window.txt"; shutil.copy(__file__, SHARED / "window.py"); begin(f'"{Path(sys.executable).with_name("pythonw.exe")}" "{SHARED / "window.py"}" --window "{self.file}"')
         self.hwnd = wait("the window", lambda: next((h for h in windows() if label(h) == "Second program"), None)); wait("its file", self.file.exists); return self
 
     def text(self):
@@ -214,7 +261,7 @@ class Edge(Target):
             def log_message(self, *a): pass
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page); threading.Thread(target=server.serve_forever, daemon=True).start()
         edge = next(p for p in (Path(os.environ[v]) / "Microsoft/Edge/Application/msedge.exe" for v in ("ProgramFiles(x86)", "ProgramFiles")) if p.exists())
-        subprocess.Popen([str(edge), "--no-first-run", "--no-default-browser-check", "--disable-sync", f"--user-data-dir={OUT.parent / 'edge-profile'}", f"--app=http://127.0.0.1:{server.server_port}/"])
+        begin(f'"{edge}" --no-first-run --no-default-browser-check --disable-sync "--user-data-dir={SHARED / "edge"}" --app=http://127.0.0.1:{server.server_port}/')
         self.hwnd = wait("Edge", lambda: next((h for h in windows() if "Text field on a web page" in label(h) and label(h, u.GetClassNameW).startswith("Chrome_WidgetWin")), None), 60)
         wait("the page", lambda: self.last is not None, 30); time.sleep(2); return self
 
@@ -248,14 +295,15 @@ watch = Watch(); watch.start()
 class App:
     def start(self, name, limit=300):
         """From its entry in the Start menu, like a person."""
-        before = LOG.stat().st_size if LOG.exists() else 0; t = time.time(); os.startfile(next(x for x in MENU.rglob("Rekounts*.lnk") if "ninstall" not in x.name))
+        before = LOG.stat().st_size if LOG.exists() else 0; t = time.time(); entry = next(x for x in (home() / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs").rglob("Rekounts*.lnk") if "ninstall" not in x.name)
+        begin(f'rundll32.exe shell32.dll,ShellExec_RunDLL "{entry}"')
         def pid(): return re.findall(r'"Rekounts\.exe","(\d+)"', subprocess.run(["tasklist", "/fi", "imagename eq Rekounts.exe", "/fo", "csv", "/nh"], capture_output=True, text=True, errors="replace").stdout)
         self.pid = int(wait("the app's process", pid, 30)[0]); self.handle = k.OpenProcess(0x101000, False, self.pid)
         while time.time() - t < limit and self.running() and "Rekounts started" not in self.log(before): time.sleep(.3)
         check(f"{name}: the app starts", self.running() and "Rekounts started" in self.log(before), f"{time.time() - t:.0f} s with the download of the speech model"); time.sleep(4); shot(f"{name} started")
         for line in self.log(before).splitlines():
             if not re.search(r"download \d+%", line): say("   log: " + line[:220])
-        return self.log(before)
+        say(f"   Rekounts is program {self.pid}, started by {owner(self.pid)}"); return self.log(before)
 
     def running(self): return k.WaitForSingleObject(self.handle, 0) == 258
 
@@ -276,7 +324,7 @@ def history():
 
 # --- speech ------------------------------------------------------------------------------------------------------
 JFK = "And so my fellow Americans ask not what your country can do for you ask what you can do for your country"
-PHYSICS = "Now I want to return to the conservation of mechanical energy. I have here a pendulum. I have an object that weighs 15 kilograms"
+PHYSICS = "Now I want to return to the conservation of mechanical energy. I have here a pendulum."
 NUMBER = "0917 123 4567"
 SECOND = "This is the second message. It has to arrive after the first one."
 TAP = .08
@@ -285,8 +333,8 @@ TAP = .08
 def prepare():
     import numpy as np, soundfile as sf
     a, r = sf.read(FILES / "jfk.flac", dtype="float32", always_2d=True); sf.write(FILES / "jfk.wav", a.mean(axis=1), r, subtype="PCM_16")
-    a, r = sf.read(FILES / "physicsworks.wav", dtype="float32", always_2d=True); sf.write(FILES / "physics.wav", a[int(.4 * r):int(9.9 * r)].mean(axis=1), r, subtype="PCM_16")
-    lines = {"number": "zero nine one seven. one two three. four five six seven.", "second": SECOND}
+    a, r = sf.read(FILES / "physicsworks.wav", dtype="float32", always_2d=True); sf.write(FILES / "physics.wav", np.concatenate([np.zeros(int(.3 * r), "float32"), a[:int(9.4 * r)].mean(axis=1)]), r, subtype="PCM_16")
+    lines = {"number": "zero nine one seven one two three four five six seven", "second": SECOND}
     say("Windows' own voices: " + ps("Add-Type -AssemblyName System.Speech;$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;($s.GetInstalledVoices()|%{$_.VoiceInfo.Name}) -join ', ';" +
         "".join(f"$s.SetOutputToWaveFile('{FILES / n}.wav');$s.Speak('{t}');" for n, t in lines.items()) + "$s.Dispose()"))
 
@@ -357,7 +405,7 @@ def like(got, want):
 def texts(start): return [(t, v[1]) for t, v in watch.since(start, "text") if v[1]]
 
 
-def wait_text(start, count=1, limit=75, quiet=1.5):
+def wait_text(start, count=1, limit=45, quiet=1.5):
     """Until the field has changed `count` times and stays as it is."""
     end = time.time() + limit
     while time.time() < end:
@@ -413,18 +461,37 @@ def step(run, *args, **how):
     except Exception as e: check(f"{getattr(run, '__name__', run)} {args[0] if args and isinstance(args[0], str) else ''} ran to its end", False, f"{type(e).__name__}: {e}"); traceback.print_exc(); shot(f"error {len(checks)}")
 
 
+def welcome():
+    """A new Windows 11 first asks about privacy, over the whole screen. Answer it."""
+    for i in range(5):
+        f = in_front(); say(f"in front: {f and f[1:]}")
+        if os.environ.get("RUNNER_ARCH") != "ARM64" or f and re.search("explorer|Terminal|conhost|cmd|hosted", f[3], re.I): return
+        click(867, 656); time.sleep(3); shot(f"welcome {i}")
+
+
 def main():
+    global person, DATA, LOG
     say(ps("$o=Get-CimInstance Win32_OperatingSystem;$c=Get-CimInstance Win32_Processor;\"$($o.Caption) build $($o.BuildNumber), $($c.Name), $($c.NumberOfLogicalProcessors) threads\""))
     say("microphone allowed: " + ps("foreach($h in 'HKLM','HKCU'){foreach($s in '','\\NonPackaged'){$p=\"${h}:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone$s\";\"$h$s=\"+(Get-ItemProperty $p -ErrorAction SilentlyContinue).Value+';'}}").replace("\n", " "))
+    step(welcome)
     for h in windows():
         if label(h, u.GetClassNameW) in ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"): u.ShowWindow(h, 6)      # the runner's own window
     prepare(); step(microphone)
     setup = FILES / "Rekounts-Setup.exe"; want = dict(reversed(x.split()) for x in (FILES / "SHA256SUMS.txt").read_text().splitlines())[setup.name]; have = hashlib.sha256(setup.read_bytes()).hexdigest()
     check("this is the installer of the release", have == want, have[:16])
-    t = time.time(); code = subprocess.run([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=300).returncode; check("installs", code == 0, f"exit {code}, {time.time() - t:.0f} s")
+    if MODE == "user":
+        person = Person(); allowed = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+        say("the microphone for a new user, before we allow it: " + (ps(f"(Get-ItemProperty 'Registry::HKEY_USERS\\{person.sid}\\{allowed}' -ErrorAction SilentlyContinue).Value") or "not set"))
+        for x in (allowed, allowed + r"\NonPackaged"): person.run(f'reg.exe add "HKCU\\{x}" /v Value /t REG_SZ /d Allow /f', hidden=True, limit=60)
+    DATA = home() / "AppData/Roaming/Rekounts"; LOG = DATA / "logs/rekounts.log"
+    shutil.copy(setup, SHARED); t = time.time(); code = begin(f'"{SHARED / setup.name}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART', 300)
+    check("an ordinary user can install it, without administrator rights" if person else "installs", code == 0 and (home() / "AppData/Local/Programs/Rekounts/Rekounts.exe").is_file(), f"exit {code}, {time.time() - t:.0f} s")
+    if MODE == "administrator": return as_administrator()
     app = App(); app.start("standard model"); notepad, window, edge = step(Notepad().open), step(Window().open), step(Edge().open); shot("programs")
+    for x in filter(None, (notepad, window, edge)): pid = w.DWORD(); u.GetWindowThreadProcessId(x.hwnd, ctypes.byref(pid)); say(f"   {x.name}: started by {owner(pid.value)}")
     if notepad: step(dictation, "1 Notepad", app, notepad, "jfk", JFK, "Old text: keep me! Ñandú 50%")
-    if window: step(dictation, "2 phone number copied", app, window, "physics", PHYSICS, "09171234567", ups=("ctrl", "win"), enough=.75)
+    if window: step(dictation, "2 phone number copied", app, window, "physics", PHYSICS, "09171234567", ups=("ctrl", "win"))
+    if not any(x[2] for x in stories): raise RuntimeError("not a word arrives anywhere; the rest would only show the same")
     if edge: step(dictation, "3 web page, picture copied", app, edge, "jfk", JFK, "<picture>", downs=("win", "ctrl"))
     if notepad: step(two_in_a_row, "4 two in a row", app, notepad, "jfk", JFK, "physics", PHYSICS)
     if notepad: step(start_menu, app, notepad)
@@ -433,10 +500,24 @@ def main():
     app.stop(); cfg = DATA / "config.json"; c = json.loads(cfg.read_text(encoding="utf-8")); c.update(model="cohere-nano", language="en"); cfg.write_text(json.dumps(c, indent=2), encoding="utf-8")
     log = app.start("Nano"); check("Nano is the model in use", (DATA / "models/cohere-nano/encoder-model.int8.onnx").is_file() and "falling back" not in log and "using installed" not in log)
     if notepad: step(dictation, "7 Nano, Notepad", app, notepad, "jfk", JFK, "Copied before Nano")
-    if window: step(dictation, "8 Nano, phone number copied", app, window, "physics", PHYSICS, "09171234567", enough=.75)
+    if window: step(dictation, "8 Nano, phone number copied", app, window, "physics", PHYSICS, "09171234567")
     if notepad: step(two_in_a_row, "9 Nano, two in a row", app, notepad, "jfk", JFK, *(("second", SECOND) if spoken("second") else ("physics", PHYSICS)))
-    if edge: step(dictation, "10 Nano, web page", app, edge, "physics", PHYSICS, "Copied before the web page", enough=.75)
+    if edge: step(dictation, "10 Nano, web page", app, edge, "physics", PHYSICS, "Copied before the web page")
     app.stop()
+
+
+def as_administrator():
+    """Everything as administrator: Rekounts and Notepad. Windows allows that, so the words should arrive here too."""
+    app = App(); app.start("as administrator"); notepad = Notepad().open(); pid = w.DWORD(); u.GetWindowThreadProcessId(notepad.hwnd, ctypes.byref(pid))
+    check("set-up: both programs have administrator rights", administrator(app.pid) and administrator(pid.value), f"Rekounts {administrator(app.pid)}, Notepad {administrator(pid.value)}")
+    step(dictation, "both as administrator", app, notepad, "jfk", JFK, "Copied before")
+    # Why not? The app first asks Windows whether it runs as administrator itself. The same question with the released file ...
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("released", FILES / "text_inserter.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); b = m._Win32Backend()
+    check("the app notices that it runs as administrator", b._self_elevated(), f"Windows says {administrator(os.getpid())}, the app's own code says {b._self_elevated()}; Notepad counts as blocked: {b.is_blocked(notepad.hwnd)}")
+    # ... and what Windows answers to it: the handle of the process arrives cut in half
+    t = w.HANDLE(); lib = ctypes.WinDLL("advapi32", use_last_error=True); h = ctypes.WinDLL("kernel32").GetCurrentProcess()
+    say(f"   asked with the handle {h}: " + ("answered" if lib.OpenProcessToken(h, 8, ctypes.byref(t)) else str(ctypes.WinError(ctypes.get_last_error())))); app.stop()
 
 
 try: main()
