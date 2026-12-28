@@ -2,7 +2,7 @@
 from mac import *
 from update import *
 
-END = T0 + 6 * 60
+END = T0 + 6.5 * 60
 KEYSTROKES, CONTROL = "Keystroke Receiving", "Accessibility Access"
 
 
@@ -58,11 +58,31 @@ def new_user():
     quit_by_button(); launch(); all_allowed("new user, only visible things clicked: everything counts"); dictate("new-user-first-dictation")
 
 
+def only_two(tag):
+    """Allow Accessibility and the microphone, never touch Input Monitoring."""
+    for which in ("Accessibility", "Microphone"):
+        allow(which); time.sleep(2.5); question(f"{tag}-{which}")
+        if which == "Microphone": say("answered:", button("UserNotificationCenter", ("Allow",))); time.sleep(1.5)
+        else: say("answered:", answer(CONTROL, "Open System Settings")); time.sleep(3); switch(which, True, tag)
+    quit_by_button(); launch(); all_allowed(f"{tag}: Rekounts says nothing is missing"); shot(f"{tag}-reopened"); dictate(f"{tag}-dictation", **SHORT)
+
+
+def update_with_two_permissions():
+    """The shortest update: take Rekounts out of Accessibility only; the old Input Monitoring entry stays and looks on."""
+    quit_app(); sh("killall 'System Settings' universalAccessAuthWarn UserNotificationCenter", show=False); install(OLD, "old"); stale = requirement()[1]; install(NEW, "new"); grant(BID, THREE, stale)
+    minus("Accessibility", "two"); launch(); shot("two-opened"); say("Rekounts says:", state()); only_two("update-two")
+
+
+def fresh_with_two_permissions():
+    """A new Mac, and Input Monitoring is never allowed."""
+    quit_app(); sh("killall 'System Settings' universalAccessAuthWarn UserNotificationCenter", show=False); sh(["tccutil", "reset", "All", BID]); launch(); only_two("fresh-two")
+
+
 if __name__ == "__main__":
     import cert, e2e
     apple_silicon = os.uname().machine == "arm64"
-    more = (e2e.nano, cert.sign_both, cert.first_version, cert.updated_version, cert.fake_app) if apple_silicon else (e2e.icon, e2e.downloaded_with_a_browser)
-    for s in (machine, microphone, prepare, new_user, after_the_paste) + more:
+    more = (fresh_with_two_permissions, e2e.nano, cert.sign_both, cert.first_version, cert.updated_version, cert.fake_app) if apple_silicon else (e2e.icon, e2e.downloaded_with_a_browser)
+    for s in (machine, microphone, prepare, new_user, after_the_paste, update_with_two_permissions) + more:
         if time.time() < END: step(s)
         else: results.append((False, f"{s.__name__} not reached in time", ""))
     finish()
