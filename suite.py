@@ -41,9 +41,9 @@ def late_program():
         say(f"{name}: in front {who} | arrived: {kind} | {text!r}"); check(f"a program reads the clipboard {late} s late: the words arrive", kind == "the words", kind); check(f"a program reads the clipboard {late} s late: the old clipboard is back", board() == f"old clipboard {name}", repr(board()))
 
 
-def own_paste():
+def own_paste(cases=((0.3, 0.06), (0.5, 0.06), (0.8, 0.06), (0.5, 0.025))):
     """The person pastes what they had copied, soon after a dictation. gap = between pressing Command and pressing V."""
-    for wait, gap in ((0.3, 0.06), (0.5, 0.06), (0.8, 0.06), (0.5, 0.025)):
+    for wait, gap in cases:
         name = f"own-{wait}-{gap}"; open_doc(name); old = f"old clipboard {name}"; took = words_come(talk()); time.sleep(wait)
         key(CMD, True, F_CMD); time.sleep(gap); key(KEY_V, True, F_CMD); time.sleep(0.05); key(KEY_V, False, F_CMD); time.sleep(0.04); key(CMD, False, 0); time.sleep(2.5); text = textedit_text() or ""
         check(f"own Cmd+V {wait} s after the words, V {gap * 1000:.0f} ms after Command: the person gets what they had copied, once", took is not None and text.count(old) == 1 and words(text).count("fellow") == 1 and board() == old, f"{text!r}, clipboard {board()!r}")
@@ -59,9 +59,9 @@ def own_copy():
 def quick_board(): return str(AppKit.NSPasteboard.generalPasteboard().stringForType_("public.utf8-plain-text"))          # faster than pbpaste
 
 
-def held_back():
+def held_back(cases=(0.3, 0.6, 0.9)):
     """The same as late_program, but with TextEdit: Cmd+V reaches it only later."""
-    for late in (0.3, 0.6, 0.9): open_doc(f"held-{late}"); kind = speak(f"held-{late}", late=late); check(f"Cmd+V reaches TextEdit {late} s late: the words arrive", kind == "the words", kind)
+    for late in cases: open_doc(f"held-{late}"); kind = speak(f"held-{late}", late=late); check(f"Cmd+V reaches TextEdit {late} s late: the words arrive", kind == "the words", kind)
 
 
 def loan():
@@ -78,7 +78,9 @@ def own_menu():
     for kind in (Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp): Quartz.CGEventPost(Quartz.kCGHIDEventTap, Quartz.CGEventCreateMouseEvent(None, kind, Quartz.CGPointMake(p.x + z.width / 2, p.y + min(z.height * 0.7, 250)), Quartz.kCGMouseButtonRight)); time.sleep(0.08)
     time.sleep(0.1); after = quick_board(); say(f"clipboard before the right click {before!r}, 0.2 s after it {after!r}"); check("right click after a dictation: the old clipboard is back at once", after == old, repr(after)); time.sleep(0.3); shot("menu-open")
     for code in (35, 0, 1): stroke(code)          # p, a, s: the line "Paste" of the menu
-    stroke(36); time.sleep(2); text = textedit_text() or ""; check("Paste from the right-click menu gives what the person had copied, once", text.count(old) == 1 and words(text).count("fellow") == 1, repr(text)); shot("menu-after")
+    stroke(36); t = time.time()
+    while time.time() - t < 12 and old not in (textedit_text() or ""): time.sleep(0.1)          # the first menu of TextEdit takes its time
+    time.sleep(0.8); text = textedit_text() or ""; check("Paste from the right-click menu gives what the person had copied, once", text.count(old) == 1 and words(text).count("fellow") == 1, repr(text)); shot("menu-after")
 
 
 def two_in_a_row():
@@ -86,11 +88,15 @@ def two_in_a_row():
     check("two dictations directly after each other: both arrive, nothing else", first and second and old not in text and words(text).count("fellow") == 2, repr(text)); check("two dictations: the old clipboard is back", board() == old, repr(board()))
 
 
-def two_waiting():
+def two_waiting(n=1):
     """The second dictation is finished before the first one is pasted."""
-    open_doc("waiting"); at = log_size(); first = talk(5.0); time.sleep(0.15); t = talk(1.6); early = textedit_text(); took = words_come(t, 2, 60); time.sleep(2); text, log = textedit_text() or "", log_from(at)
+    open_doc(f"waiting-{n}"); at = log_size(); first = talk(5.0); time.sleep(0.15); t = talk(1.6); early = textedit_text(); took = words_come(t, 2, 60); time.sleep(2); text, log = textedit_text() or "", log_from(at)
     say("in the letter when the second one ended:", repr(early), "| both there after", took); trace(log); held_up = re.findall(r"modifiers still held.*", log)
-    check("a second dictation ends while the first is still being written: both arrive", took is not None and "old clipboard" not in text, repr(text)); check("the second one does not wait for a Command key nobody holds", not held_up, held_up); check("two waiting dictations: the old clipboard is back", board() == "old clipboard waiting", repr(board()))
+    check("a second dictation ends while the first is still being written: both arrive", took is not None and "old clipboard" not in text, repr(text)); check("the second one does not wait for a Command key nobody holds", not held_up, held_up); check("two waiting dictations: the old clipboard is back", board() == f"old clipboard waiting-{n}", repr(board()))
+
+
+def more_waiting():
+    for n in (2, 3): two_waiting(n)
 
 
 def quit_at_once():
@@ -197,7 +203,7 @@ def all_ready(): MARK.touch()
 
 if __name__ == "__main__":
     first = (watch_keys,) if MARK.exists() else (app_not_running, machine, microphone, prepare, ready, all_ready)
-    parts = {"paste": (late_program, held_back, own_paste, two_in_a_row, two_waiting, quit_at_once, loan, own_menu, own_copy), "busy": (how_late_is_textedit, busy_mac), "quiet": (nap_on, quits, still_allowed, can_unlock, control_program, nap_and_lock, nap_and_idle, lock_screen, many_locks)}[PART]
+    parts = {"paste": (late_program, held_back, own_paste, two_in_a_row, two_waiting, quit_at_once, loan, own_menu, own_copy), "busy": (how_late_is_textedit, busy_mac), "before": (two_waiting, more_waiting, late_program, loan, own_menu), "quiet": (nap_on, quits, still_allowed, can_unlock, control_program, nap_and_lock, nap_and_idle, lock_screen, many_locks)}[PART]
     for s in first + parts:
         if time.time() < END: step(s)
         else: results.append((False, f"{s.__name__} not reached in time", ""))

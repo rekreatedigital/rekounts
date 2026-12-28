@@ -1,1 +1,1 @@
-paste update busy quiet 
+confirm paste busy quiet

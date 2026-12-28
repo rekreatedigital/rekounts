@@ -8,12 +8,13 @@ permissions:
   contents: read
   actions: read
 env:
-  BUILD: "52220483188"
+  BUILD: "52221268935"
+  SAME_CODE: "52220483188"
 jobs:
   accept:
     strategy:
       fail-fast: false
-      matrix: {machine: [macos-15-intel]}
+      matrix: {machine: [macos-15]}
     # Mac machines are scarce: never more than one of these on each kind of Mac.
     concurrency: {group: "mac-053-${{ matrix.machine }}", cancel-in-progress: true}
     runs-on: ${{ matrix.machine }}
@@ -30,16 +31,25 @@ jobs:
         with: {python-version: "3.12"}
       - name: Fetch the two apps, the speech clip, the virtual microphone and the test tools
         run: |
-          arch=$(uname -m); mkdir -p new old out out-accept out-paste out-update out-busy out-quiet; echo "parts: $(cat run-e2e.txt)"
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD" --jq '"the app under test was built by run \(.id), \(.event) of \(.head_branch), commit \(.head_sha)"' | tee out/source.txt
-          for i in $(seq 1 40); do gh run download "$BUILD" --repo "$GITHUB_REPOSITORY" --name "Rekounts-macos-$arch-preview" --dir new > out/setup-new.txt 2>&1 && break; sleep 12; done &          # the file may still be on its way
+          arch=$(uname -m); mkdir -p new old out out-accept out-confirm out-paste out-update out-busy out-quiet; echo "parts: $(cat run-e2e.txt)"
+          # the final file if it exists already, otherwise the build before it: same code, other icon
+          (gh run download "$BUILD" --repo "$GITHUB_REPOSITORY" --name "Rekounts-macos-$arch-preview" --dir new && echo "$BUILD" > used.txt || (gh run download "$SAME_CODE" --repo "$GITHUB_REPOSITORY" --name "Rekounts-macos-$arch-preview" --dir new && echo "$SAME_CODE" > used.txt)) > out/setup-new.txt 2>&1 &
           gh release download v0.5.2-mac-preview.1 --repo "$GITHUB_REPOSITORY" --pattern "Rekounts-macos-$arch-preview.dmg" --dir old > out/setup-old.txt 2>&1 &
           curl -sS --fail --location --retry 3 --output jfk.flac https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.0.3/tests/data/jfk.flac &
           brew install --cask blackhole-2ch > out/setup-blackhole.txt 2>&1 &
           python -m pip install -q pyobjc-framework-Quartz==11.1 pyobjc-framework-Cocoa==11.1 pyobjc-framework-ApplicationServices==11.1 sounddevice==0.4.7 numpy==1.26.4 > out/setup-pip.txt 2>&1 &
           wait
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$(cat used.txt)" --jq '"the app under test was built by run \(.id), \(.event) of \(.head_branch), commit \(.head_sha)"' | tee out/source.txt
           tail -n 3 out/setup-*.txt; ls -lR new old; ls -l jfk.flac
       - run: echo "PARTS=$(cat run-e2e.txt)" >> "$GITHUB_ENV"
+      - name: Short confirmation, with the update
+        if: ${{ !cancelled() && contains(env.PARTS, 'confirm') }}
+        timeout-minutes: 11
+        env: {E2E_OUT: out-confirm}
+        run: cp out/source.txt out-confirm/; python -u confirm.py confirm 9.5 2>&1 | tee out-confirm/log.txt
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && contains(env.PARTS, 'confirm') }}
+        with: {name: "confirm-${{ matrix.machine }}", path: "out-confirm"}
       - name: Pasting
         if: ${{ !cancelled() && contains(env.PARTS, 'paste') }}
         timeout-minutes: 10
