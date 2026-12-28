@@ -24,6 +24,11 @@ every file is recorded in [`rekounts/models.py`](../rekounts/models.py) and
 verified on the user's machine after download, so what you receive is provably
 what upstream published.
 
+The `cohere-nano` files were taken on 27 December 2026 from upstream revision
+`f9ea5867af8688f80787dc1eac46125de7d4d30b`. Later that day upstream replaced its
+8-bit files with a new export and dropped that revision, so the hashes shown
+there today differ from the ones here. The model and its license are the same.
+
 The upstream repositories are the *provenance* of these files. The shipped app
 never contacts `huggingface.co` — see [privacy.md](privacy.md).
 
