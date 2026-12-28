@@ -63,11 +63,15 @@ class _Clipboard:
 
     def __init__(self, held=None):
         self.data, self.names = dict(held or {}), {}
+        self.busy = 0           # how many more tries another program holds it for
 
     def OpenClipboard(self):
-        pass
+        if self.busy:
+            self.busy -= 1
+            raise OSError("access denied")
 
-    CloseClipboard = OpenClipboard
+    def CloseClipboard(self):
+        pass
 
     def EmptyClipboard(self):
         self.data = {}
@@ -118,6 +122,29 @@ def test_copied_files_are_given_back(backend):
     backend.set_clipboard_text("a dictation")
     backend.restore_clipboard(before)
     assert clip.data[15] == files
+
+
+@pytest.mark.parametrize("busy_while", ["saving", "borrowing", "giving back"])
+def test_a_busy_clipboard_does_not_cost_what_was_copied(backend, monkeypatch, busy_while):
+    """Another program held it for more than 60 ms: what the user had copied was
+    gone, and the dictation in its place."""
+    monkeypatch.setattr("rekounts.text_inserter.time.sleep", lambda seconds: None)
+    kept = _as_windows_keeps_it("copied before")
+    backend._clip = clip = _Clipboard({CF_UNICODETEXT: kept})
+    before = None
+    for step, do in (("saving", backend.backup_clipboard),
+                     ("borrowing", lambda: backend.set_clipboard_text("a dictation")),
+                     ("giving back", lambda: backend.restore_clipboard(before))):
+        clip.busy = 25 if step == busy_while else 0
+        before = do() or before
+    assert clip.data[CF_UNICODETEXT] == kept
+
+
+def test_a_clipboard_that_never_gets_free_does_not_hang_the_app(backend, caplog):
+    backend._clip = clip = _Clipboard()
+    clip.busy = float("inf")
+    assert backend._open_clipboard(patience=0.03) is False
+    assert "holding the clipboard" in caplog.text
 
 
 # Windows leaves anything marked with this out of the clipboard history (Win+V)

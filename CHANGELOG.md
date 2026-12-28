@@ -7,6 +7,14 @@ The version string lives in one place — `rekounts/__init__.py` — and
 everything else (`pyproject.toml`, the `.exe` file properties) reads it from
 there.
 
+## [Unreleased]
+
+- **What you had copied is given back on a busy computer too.** When another program
+  held the clipboard for longer than a moment, your last dictation stayed there
+  instead. Seen once, on a slow test computer with Windows Server 2022.
+- **The start and stop sounds come back** when a loudspeaker or headset is connected
+  after the first sound could not be played. They stayed off until a restart.
+
 ## [0.5.2] — 2026-12-28
 
 **Please update:** the first point is about your privacy. On a Mac this version is a

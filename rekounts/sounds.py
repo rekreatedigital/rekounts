@@ -311,9 +311,9 @@ class Sounds:
         # Injectable so tests can run cues synchronously instead of racing threads.
         self._spawn = spawn or _spawn
         self._play_lock = threading.Lock()   # Beep blocks; play one cue at a time
-        self._guard = threading.Lock()       # protects _pending / _available
+        self._guard = threading.Lock()       # protects _pending / _failing
         self._pending = 0
-        self._available = True
+        self._failing = False                # the last cue could not be played
 
     # ------------------------------------------------------------------ cues
     def start_cue(self):
@@ -336,7 +336,7 @@ class Sounds:
 
     # --------------------------------------------------------------- internal
     def _play(self, tones):
-        if not self._available or not self.enabled():
+        if not self.enabled():
             return
         with self._guard:
             if self._pending >= _MAX_PENDING:
@@ -345,16 +345,16 @@ class Sounds:
         self._spawn(lambda: self._run(tones))
 
     def _run(self, tones):
+        error = None
         try:
             with self._play_lock:
                 self._backend.play(tones)
         except Exception as e:
-            # One failure means this machine can't play cues at all (no audio
-            # device, blocked API). Go quiet permanently rather than raising on
-            # every dictation.
-            with self._guard:
-                self._available = False
-            log.info("audio cue failed (%s); disabling sound effects", e)
-        finally:
-            with self._guard:
-                self._pending -= 1
+            error = e
+        with self._guard:
+            self._pending -= 1
+            # No loudspeaker right now. The next cue tries again, because a headset
+            # may be connected later; the log hears of it once, not every time.
+            first, self._failing = not self._failing, error is not None
+        if error is not None and first:
+            log.info("audio cue failed (%s); trying again at the next one", error)

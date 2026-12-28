@@ -932,17 +932,24 @@ class _Win32Backend:
         except Exception:
             return None
 
-    def _open_clipboard(self, retries=6):
-        """OpenClipboard, retrying briefly — another app may hold it momentarily."""
+    def _open_clipboard(self, patience=1.0):
+        """OpenClipboard, waiting a moment if another app is holding it.
+
+        On a busy computer that can take longer than the 60 ms we used to wait.
+        Then what the user had copied was gone, and the dictation in its place.
+        """
         if self._clip is None:
             return False
-        for _ in range(retries):
+        deadline = time.monotonic() + patience
+        while True:
             try:
                 self._clip.OpenClipboard()
                 return True
             except Exception:
+                if time.monotonic() >= deadline:
+                    log.warning("another program is holding the clipboard")
+                    return False
                 time.sleep(0.01)
-        return False
 
     def backup_clipboard(self):
         if self._clip is None:
