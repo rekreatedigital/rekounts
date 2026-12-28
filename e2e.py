@@ -25,7 +25,7 @@ def second_program(path):
 if sys.argv[1:2] == ["--window"]: second_program(sys.argv[2]); sys.exit()
 if os.environ.get("GITHUB_ACTIONS") != "true": sys.exit("Only for throwaway computers: this presses keys and changes the clipboard.")
 
-import winsound
+import mics, winsound
 from PIL import ImageGrab
 
 FILES = Path(sys.argv[1]).resolve(); OUT = Path("out").resolve(); OUT.mkdir(exist_ok=True)
@@ -446,9 +446,9 @@ def dictation(name, app, target, clip, want, before="", talk=hold, enough=.9, pa
     stories.append((name, target.name, text)); return text
 
 
-def two_in_a_row(name, app, target, first, want1, second, want2, before="7", talk=hold):
+def two_in_a_row(name, app, target, first, want1, second, want2, before="7", talk=hold, gap=.25):
     say(f"----- {name}: a second dictation while the first text is still being written"); watch.target = target; target.clear(); copy(before); had = clipboard()
-    rows, start_log = len(history()), LOG.stat().st_size; target.focus(); a = hold(first); time.sleep(.25); b = talk(second, picture=f"{name} 2 second one"); got = wait_text(a["pressed"], 2); shot(f"{name} 3 both")
+    rows, start_log = len(history()), LOG.stat().st_size; target.focus(); a = hold(first); time.sleep(gap); b = talk(second, picture=f"{name} 2 second one"); got = wait_text(a["pressed"], 2); shot(f"{name} 3 both")
     text, new = target.text(), history()[rows:]
     say(f"   first: let go at 0.0 s; second: pressed at {b['pressed'] - a['released']:.1f} s, let go at {b['released'] - a['released']:.1f} s; the field changed at " + ", ".join(f"{t - a['released']:.1f} s" for t, _ in got))
     check(f"{name}: the second one began before the first text was there", got and b["pressed"] < got[0][0])
@@ -623,8 +623,8 @@ def lost_key():
     app = new_computer(); app.start("standard model"); notepad, = in_use(Notepad); watch.target = notepad
     def shortcuts(name, before):
         """Ctrl+A, Ctrl+C, five seconds of talk nearby, Ctrl+End. Nobody touches the hotkey."""
-        say(f"----- {name}"); notepad.clear(); copy("before"); notepad.focus(); time.sleep(1); before(); notepad.focus(end=False); say(f"   Windows says: Win held {held('win')}, Ctrl held {held('ctrl')}")
-        rows, start_log = len(history()), LOG.stat().st_size; chord("ctrl", "a"); time.sleep(.1); chord("ctrl", "c"); play("second"); time.sleep(3); shot(f"{name} 1 during"); time.sleep(max(0, length("second") - 2.4)); chord("ctrl", "end"); time.sleep(8); shot(f"{name} 2 after")
+        say(f"----- {name}"); notepad.clear(); copy("before"); notepad.focus(); time.sleep(1); rows, start_log = len(history()), LOG.stat().st_size; before(); notepad.focus(end=False); say(f"   Windows says: Win held {held('win')}, Ctrl held {held('ctrl')}")
+        chord("ctrl", "a"); time.sleep(.1); chord("ctrl", "c"); play("second"); time.sleep(3); shot(f"{name} 1 during"); time.sleep(max(0, length("second") - 2.4)); chord("ctrl", "end"); time.sleep(8); shot(f"{name} 2 after")
         log = app.log(start_log); new = history()[rows:]
         ok = check(f"{name}: ordinary Ctrl shortcuts do not start a recording", "Processing audio" not in log and not new and not notepad.text(), f"written into Notepad: {notepad.text()!r}, new in History: {new}")
         for x in log.splitlines(): say("   log: " + x[:330])
@@ -636,6 +636,7 @@ def lost_key():
     def tap_win(): chord("win"); time.sleep(1.5); chord("esc"); time.sleep(.5)
     step(shortcuts, "after the Windows key was tapped", tap_win)
     step(dictation, "after that, as usual", app, notepad, "physics", PHYSICS, "09171234567")
+    lock(); step(dictation, "straight after another lock", app, notepad, "physics", PHYSICS, "09171234567")
 
 
 def press(name, seconds):
@@ -655,11 +656,51 @@ def both(first, lead, seconds, up_first, trail):
 HOLD, DOUBLE, SINGLE = "IDLE HOLD_PENDING IDLE", "IDLE HOLD_PENDING TAP_WAIT HF_ARMING HANDS_FREE STOP_WAIT IDLE", "IDLE HOLD_PENDING TAP_WAIT IDLE"
 
 
+def debug_log(): begin('reg.exe add "HKCU\\Environment" /v REKOUNTS_LOG_LEVEL /t REG_SZ /d DEBUG /f', 60)      # the app then writes every step of a gesture into its log
+
+
+def understood(log):
+    """The gestures the app saw: one chain of steps each, from resting back to resting."""
+    got, path = [], []
+    for a, b in re.findall(r"gesture: (\w+) -> (\w+)", log):
+        path += [b] if path else [a, b]
+        if b == "IDLE": got.append(" ".join(path)); path = []
+    return got + ([" ".join(path) + " (never came to an end)"] if path else [])
+
+
+def busy():
+    """Double taps while the app has something else to do: still writing the last dictation, or waiting for a slow microphone."""
+    app = new_computer(); debug_log(); app.start("standard model"); notepad, = in_use(Notepad)
+    for gap in (.05, .2, .5, 1, 1.6):
+        name, start_log = f"double tap {gap} s after a dictation", LOG.stat().st_size
+        step(two_in_a_row, name, app, notepad, "physics", PHYSICS, "second", SECOND, talk=talk_hands_free, gap=gap); got = understood(app.log(start_log)); check(f"{name}: understood as a hold and a double tap", got == [HOLD, DOUBLE], got)
+    step(slow_microphone, app, notepad)
+
+
+def slow_microphone(app, notepad):
+    """Some Bluetooth headsets need a second or more until they record. Here Windows' sound service does not answer for that long.
+    People do not wait for it: by then they have already tapped twice."""
+    nt = ctypes.WinDLL("ntdll"); nt.NtSuspendProcess.argtypes = nt.NtResumeProcess.argtypes = [w.HANDLE]; nt.RtlAdjustPrivilege(20, 1, 0, ctypes.byref(ctypes.c_byte()))
+    service = k.OpenProcess(0x0800, False, int(ps("(Get-CimInstance Win32_Service -Filter \"Name='Audiosrv'\").ProcessId")))
+    if not service: raise ctypes.WinError(ctypes.get_last_error())
+    watch.target = notepad; notepad.clear(); notepad.focus()
+    for what, slow in [("double tap", x) for x in (.6, .8, 1, 1.5, 2)] + [("hold", x) for x in (.8, 1.5)]:
+        name, start_log = f"{what}, the microphone needs {slow} s", LOG.stat().st_size; say(f"----- {name}")
+        if nt.NtSuspendProcess(service): raise RuntimeError("Windows did not stop its sound service")
+        resume = threading.Timer(slow, nt.NtResumeProcess, (service,)); resume.start()
+        if what == "hold": both("ctrl", .05, slow + 2, "win", .05)
+        else: tap(); time.sleep(.1); tap(); time.sleep(slow + 2); tap()
+        resume.join(); time.sleep(3); log = app.log(start_log); got, sizes = understood(log), re.findall(r"dictation timing audio_s=([\d.]+)", log)
+        at = [int(m) * 60 + int(s) + int(ms) / 1000 for m, s, ms in re.findall(r":(\d\d):(\d\d),(\d{3}) DEBUG \S+ combo: (?:down|up)", log)]; say(f"   the app came to the first release {at[1] - at[0]:.2f} s after the press" if len(at) > 1 else "   no press seen")
+        for x in log.splitlines(): say("   log: " + x[:200])
+        check(f"{name}: understood as what it was, exactly one recording", got == [HOLD if what == "hold" else DOUBLE] and len(sizes) == 1, f"{got}, recorded {sizes} s")
+    check("slow microphone: nothing is written, no key is stuck, the app is still running", not notepad.text() and app.running() and not held("win") and not held("ctrl"), repr(notepad.text()))
+
+
 def stress():
     """The hotkey 95 times in a row, never twice with the same timing, without a word. Every hold and every double tap has to start and end exactly one recording.
     The same order and the same timing in every run, so that two versions can be compared."""
-    app = new_computer(); begin('reg.exe add "HKCU\\Environment" /v REKOUNTS_LOG_LEVEL /t REG_SZ /d DEBUG /f', 60)      # the app then writes every step of a gesture into its log
-    app.start("standard model"); notepad, = in_use(Notepad); watch.target = notepad; notepad.clear(); copy("before"); had = clipboard(); notepad.focus()
+    app = new_computer(); debug_log(); app.start("standard model"); notepad, = in_use(Notepad); watch.target = notepad; notepad.clear(); copy("before"); had = clipboard(); notepad.focus()
     def everything(): return "".join(f.read_text(encoding="utf-8", errors="replace") for f in (LOG.with_name(LOG.name + x) for x in (".3", ".2", ".1", "")) if f.exists())      # the app begins a new file at 1 MB
     r = random.Random(52); some = lambda: r.choice(("ctrl", "win")); plan = [("hold", some(), r.uniform(0, .15), r.uniform(.45, .9) if r.random() < .6 else r.uniform(.9, 2.5), some(), r.uniform(0, .12)) for _ in range(60)]
     plan += [("hold", first, lead, r.uniform(.6, 1.4), some(), r.uniform(0, .12)) for first in ("win", "ctrl") for lead in (.7, 1.0, 1.0, 1.0, 2.0)]
@@ -679,20 +720,15 @@ def stress():
         if what == "single": time.sleep(.4)                                             # the app waits 0.3 s for a second tap
         time.sleep(r.uniform(.12, 1.2))
         if len(done) in (30, 60): shot(f"after {len(done)} times")
-    say(f"   all done after {time.time() - start:.0f} s"); time.sleep(12); shot("after all of them"); log = everything()[start_log:]; steps = re.findall(r"gesture: (\w+) -> (\w+)", log)
-    if not check("set-up: the app writes every step of a gesture into its log", steps, log[-300:]): return
-    got, path = [], []
-    for a, b in steps:
-        path += [b] if path else [a, b]
-        if b == "IDLE": got.append(" ".join(path)); path = []
-    if path: got.append(" ".join(path) + " (never came to an end)")
+    say(f"   all done after {time.time() - start:.0f} s"); time.sleep(12); shot("after all of them"); log = everything()[start_log:]; got = understood(log)
+    if not check("set-up: the app writes every step of a gesture into its log", got): return
     sizes = [float(x) for x in re.findall(r"dictation timing audio_s=([\d.]+)", log)]; wanted = [d for d in done if d[1] is not None]; slow = [d[3] for d in done if d[2]]
     say(f"   {len(sizes)} recordings for {len(wanted)} holds and double taps; asked for and recorded, in seconds: " + ", ".join(f"{a[1]:.2f}/{b:.2f}" for a, b in zip(wanted, sizes)))
     check("set-up: no tap came out too slow on this computer", not slow, slow or "")
     wrong = [f"{i}. {d[3]}: {g}" for i, (d, g) in enumerate(zip(done, got), 1) if d[0] != g]
     check(f"{len(done)} times the hotkey: the app understood each one as what it was", len(got) == len(done) and not wrong, f"{len(got)} understood" + "".join("\n        " + x for x in wrong[:12]))
     check(f"{len(wanted)} holds and double taps: exactly one recording each", len(sizes) == len(wanted), len(sizes))
-    off = [f"{a[3]}: {a[1]:.2f} s, recorded {b:.2f} s" for a, b in zip(wanted, sizes) if not -.6 < b - a[1] < .3]; check("each recording is as long as the keys were down", len(sizes) == len(wanted) and not off, "; ".join(off[:6]))
+    off = [f"{a[3]}: {a[1]:.2f} s, recorded {b:.2f} s" for a, b in zip(wanted, sizes) if not -.3 < b - a[1] < .1]; check("each recording is as long as the keys were down", len(sizes) == len(wanted) and not off, "; ".join(off[:6]))
     odd = [x for x in log.splitlines() if re.search(r"WARNING|ERROR|Traceback|dropped a key|healing", x)]; check("the app never had to repair the hotkey, and reports no error", not odd, "\n        ".join(odd[:12]))
     front = {v[1:] for _, v in watch.since(start, "front") if v[0] != notepad.hwnd}; check("nothing was written, nothing else came to the front, the clipboard is as before", not notepad.text() and len(history()) == rows and not front and clipboard() == had, f"{notepad.text()!r} {front or ''}")
     check("no key is stuck, the app is still running", app.running() and not held("win") and not held("ctrl"))
@@ -711,7 +747,7 @@ def plug_in():
 
 
 def late():
-    """The app is there first and the microphone comes later; then Windows' privacy switch is turned off and on again."""
+    """The app is there first and the microphone comes later. Then it is unplugged, and plugged in again as soon as the app has said that there is none."""
     app = new_computer(sound=False)
     if PART == "late-named": settings(microphone=CABLE)
     app.start("without a microphone"); notepad, = in_use(Notepad); watch.target = notepad
@@ -719,11 +755,47 @@ def late():
         start_log = LOG.stat().st_size; notepad.focus(); say(f"----- {name}"); hold(clip, silence=2, picture=f"{name} 1 talking"); time.sleep(1); shot(f"{name} 2 after"); time.sleep(6); lines = app.log(start_log).splitlines()
         for x in lines: say("   log: " + x[:330])
         check(f"{name}: the app is still running and writes nothing", app.running() and notepad.text() == "", repr(notepad.text())); return " ".join(lines)
-    log = try_it("no microphone at all"); check("no microphone at all: the app says so", "icrophone" in log or "default" in log, log[-300:])
-    plug_in(); time.sleep(8)                                                         # the app looks for new microphones at most every 10 seconds
-    step(dictation, "microphone plugged in after the start", app, notepad, "jfk", JFK, "Copied before")
+    def says_so(name): log = try_it(name); check(f"{name}: the app says so in plain words", "No microphone found" in log, log[-300:])
+    says_so("no microphone at all"); plug_in(); step(dictation, "microphone plugged in after the start", app, notepad, "jfk", JFK, "Copied before")
+    mic = mics.default("in"); say(f"unplugging {mic[4]}: {mics.unplug(mic[3])}"); time.sleep(1); notepad.clear(); says_so("microphone unplugged")
+    step(at_once, app, notepad, mic); step(unplugged_while_talking, app, notepad, mic)
     if PART == "late-named": return
     app.stop(); app.start("started again, now with the microphone"); step(dictation, "after a new start of the app", app, notepad, "jfk", JFK, "Copied before")
+
+
+def at_once(app, notepad, mic):
+    """Somebody reads "Connect one, then try again", and does just that within seconds."""
+    name = "plugged in again at once"; say(f"----- {name}"); notepad.clear(); notepad.focus(); start_log = LOG.stat().st_size; a = hold(None); mics.plug_in(mic[3]); time.sleep(.3); b = hold("jfk", picture=f"{name} 1 talking")
+    got = wait_text(b["pressed"], limit=20); shot(f"{name} 2 text"); log = app.log(start_log)
+    for x in log.splitlines(): say("   log: " + x[:330])
+    check(f"{name}: the first try still says that there is none", "No microphone found" in log, log[:200]); check(f"{name}: the second try, {b['pressed'] - a['pressed']:.1f} s after the first, works", got and like(notepad.text(), JFK) >= .9, repr(notepad.text())); stories.append((name, notepad.name, notepad.text()))
+
+
+def unplugged_while_talking(app, notepad, mic):
+    """The headset runs out of power in the middle of a dictation."""
+    name = "unplugged while talking"; say(f"----- {name}"); notepad.clear(); notepad.focus(); start_log = LOG.stat().st_size; pull = threading.Timer(5, mics.unplug, (mic[3],)); pull.start(); t = hold("jfk", picture=f"{name} 1 talking"); pull.join()
+    got = wait_text(t["pressed"], limit=20); shot(f"{name} 2 text"); log = app.log(start_log); text = notepad.text()
+    for x in log.splitlines(): say("   log: " + x[:330])
+    check(f"{name}: what was said before that is not lost", got and "fellow Americans" in text, repr(text)); check(f"{name}: the app is still running", app.running()); stories.append((name, notepad.name, text))
+    mics.plug_in(mic[3]); step(dictation, "plugged in once more", app, notepad, "physics", PHYSICS, "Copied before")
+
+
+def second_microphone():
+    """The app starts with one microphone, and that one hears nothing. A second one is added and becomes Windows' default: from now on the words can only come from there."""
+    app = new_computer(); cable, speaker = mics.default("in"), mics.default("out"); t = time.time()
+    code = subprocess.run([str(next(Path("second").rglob("*.exe")).resolve()), "-i", "-h"], timeout=120).returncode; time.sleep(3); others = [e for e in mics.endpoints() if e[0] == "in" and e[1] == 1 and e[3] != cable[3]]; say(f"set-up of the other microphone: exit {code}, {time.time() - t:.0f} s: {[e[4] for e in others]}"); quiet = others[0]
+    mics.make_default(speaker[3]); play("lecture"); a, b = mics.level(cable[4]), mics.level(quiet[4]); winsound.PlaySound(None, 0)
+    if not check("set-up: one microphone hears the loudspeaker, the other one does not", a > .005 > .0005 > b, f"{cable[4]}: {a:.4f}, {quiet[4]}: {b:.4f}"): return
+    for e in others[1:] + [cable]: mics.unplug(e[3])
+    mics.make_default(quiet[3]); say(f"microphones now: {[e[4] for e in mics.endpoints() if e[0] == 'in' and e[1] == 1]}"); app.start("with one microphone"); notepad, = in_use(Notepad); watch.target = notepad
+    def silent(name):
+        say(f"----- {name}"); notepad.clear(); notepad.focus(); start_log = LOG.stat().st_size; hold("second", picture=f"{name} 1 talking"); time.sleep(6); log = app.log(start_log); shot(f"{name} 2 after")
+        for x in log.splitlines(): say("   log: " + x[:330])
+        check(f"{name}: a recording, but not a word", "dictation timing" in log and not notepad.text() and app.running(), repr(notepad.text()))
+    def now(e): say(f"Windows' default is now {e[4]}: {mics.make_default(e[3])} {mics.default('in')[4]}")
+    step(silent, "the first microphone, which hears nothing"); mics.plug_in(cable[3]); now(cable); step(dictation, "the second microphone, now the default", app, notepad, "jfk", JFK, "Copied before")
+    now(quiet); step(silent, "the first one is the default again"); now(cable); step(dictation, "and the second one once more", app, notepad, "physics", PHYSICS, "Copied before")
+    mics.unplug(cable[3]); say(f"the second one is unplugged, Windows' default is now {mics.default('in')[4]}"); step(silent, "the second one is gone, the first one takes over")
 
 
 def privacy():
@@ -756,7 +828,7 @@ def administrator_part():
     step(dictation, "Notepad", app, notepad, "jfk", JFK, "09171234567"); step(dictation, "web page", app, edge, "physics", PHYSICS, "Old text: keep me! Ñandú 50%")
 
 
-def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part, "nowhere": nowhere, "lost-key": lost_key, "stress": stress, "privacy": privacy}[PART]()
+def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part, "nowhere": nowhere, "lost-key": lost_key, "stress": stress, "busy": busy, "second-mic": second_microphone, "privacy": privacy}[PART]()
 
 
 try: main()

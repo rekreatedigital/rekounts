@@ -42,12 +42,13 @@ def unplug(id): return ps(f"[Sound]::Visible('{id}', 0)")
 def plug_in(id): return ps(f"[Sound]::Visible('{id}', 1)")
 
 
-def second_card(folder="sound/windows"):
-    """The same driver once more: a second sound card."""
-    r = subprocess.run([str(Path(folder) / "devcon.exe"), "install", str(Path(folder) / "vbcable" / "vbMmeCable64_win10.inf"), "VBAudioVACWDM"], capture_output=True, text=True, errors="replace")
-    return " ".join((r.stdout + r.stderr).split())[-300:]
+def default(kind): return next((e for e in endpoints() if e[0] == kind and e[2]), None)
 
 
-def programs_see():
-    """What a freshly started program sees through the app's sound library."""
-    r = subprocess.run([sys.executable, "-c", "import sounddevice as s; print(s.query_devices()); print('default input:', s.default.device[0])"], capture_output=True, text=True, encoding="utf-8", errors="replace"); return (r.stdout + r.stderr[-300:]).rstrip()
+def level(name):
+    """How much this microphone hears during the next three seconds, asked by a program that is started for it."""
+    r = subprocess.run([sys.executable, "-c", f"""import numpy as np, sounddevice as s
+i = next(n for n, d in enumerate(s.query_devices()) if d["name"] == {name!r} and d["max_input_channels"] and "DirectSound" in s.query_hostapis(d["hostapi"])["name"])
+print(float(np.sqrt((s.rec(48000, samplerate=16000, channels=1, dtype="float32", device=i, blocking=True) ** 2).mean())))"""], capture_output=True, text=True)
+    if r.returncode: raise RuntimeError(r.stderr.strip()[-200:])
+    return float(r.stdout)

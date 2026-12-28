@@ -1,5 +1,7 @@
 name: windows-e2e-extra
-on: workflow_dispatch      # waits for the next version
+on:
+  push:
+    branches: [test/windows-e2e-0.5.0]
 permissions:
   contents: read
 concurrency:
@@ -11,13 +13,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {part: stress, os: windows-2025}
-          - {part: stress, os: windows-2022}
-    name: ${{ matrix.part }} (${{ matrix.os }})
+          - {part: lost-key, os: windows-2025, release: v0.5.2}
+          - {part: lost-key, os: windows-2022, release: v0.5.2}
+          - {part: late, os: windows-2025, release: v0.5.2}
+          - {part: late-named, os: windows-2025, release: v0.5.2}
+          - {part: second-mic, os: windows-2025, release: v0.5.2}
+          - {part: stress, os: windows-2025, release: v0.5.2}
+          - {part: stress, os: windows-2022, release: v0.5.2}
+          - {part: busy, os: windows-2025, release: v0.5.2}
+          - {part: busy, os: windows-2022, release: v0.5.2}
+          - {part: user, os: windows-2025, release: v0.5.2}
+          - {part: user, os: windows-2022, release: v0.5.2}
+          - {part: administrator, os: windows-2025, release: v0.5.2}
+          - {part: late, os: windows-2025, release: v0.5.1}      # for comparison
+          - {part: second-mic, os: windows-2025, release: v0.5.1}      # for comparison
+          - {part: busy, os: windows-2025, release: v0.5.1}      # for comparison
+    name: ${{ matrix.release }} ${{ matrix.part }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
-      RELEASE: v0.5.1
+      RELEASE: ${{ matrix.release }}
       PYTHONUTF8: "1"
       PYTHONUNBUFFERED: "1"
     steps:
@@ -40,6 +55,11 @@ jobs:
         if: ${{ startsWith(matrix.part, 'late') }}
         uses: actions/checkout@v4
         with: {repository: LABSN/sound-ci-helpers, ref: 19599c3a177e6420c061a473b5aa63d1bc73c925, path: sound, persist-credentials: false}
+      # Voicemeeter, a donationware of VB-Audio (www.voicemeeter.com): brings microphones of its own, which hear nothing here
+      - name: Another microphone, for later
+        if: ${{ matrix.part == 'second-mic' }}
+        shell: bash
+        run: curl --fail --location --retry 3 --output second.zip https://download.vb-audio.com/Download_CABLE/VoicemeeterSetup_v1134.zip && python -m zipfile -e second.zip second && ls -l second
       - name: Tools for the test
         run: python -m pip install --quiet --disable-pip-version-check sounddevice soundfile numpy pillow
       - name: Dictate
@@ -47,4 +67,4 @@ jobs:
         run: python e2e.py files ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "${{ matrix.part }}-${{ matrix.os }}", path: out}
+        with: {name: "${{ matrix.release }}-${{ matrix.part }}-${{ matrix.os }}", path: out}
