@@ -1,7 +1,7 @@
 name: clean-machine
 on:
   push:
-    branches: [test/clean-machine-0.5.2]
+    branches: [test/clean-machine-0.5.3]
 # Drafts are only visible with write access. Nothing here writes.
 permissions:
   contents: write
@@ -11,9 +11,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: upgrade, os: windows-2025, old: 0.3.0}
-          - {what: upgrade, os: windows-2025, old: 0.4.2}
-          - {what: upgrade, os: windows-2022, old: 0.5.0}
+          - {what: fresh, os: windows-2025}
+          - {what: fresh, os: windows-2022}
+          - {what: upgrade, os: windows-2025, old: 0.4.4}
+          - {what: upgrade, os: windows-2022, old: 0.4.3}
+          - {what: upgrade, os: windows-2025, old: 0.5.2}
+          - {what: upgrade, os: windows-2022, old: 0.3.0}
     name: ${{ matrix.what }} ${{ matrix.old }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -25,7 +28,8 @@ jobs:
       - name: Fetch the release files
         shell: bash
         run: |
-          gh release download v0.5.2 --repo "$GITHUB_REPOSITORY" --dir files
+          gh release download v0.5.3 --repo "$GITHUB_REPOSITORY" --dir files
+          gh release download v0.5.2 --repo "$GITHUB_REPOSITORY" --dir files --pattern Rekounts-Setup-0.5.2.exe
           gh release download v0.5.1 --repo "$GITHUB_REPOSITORY" --dir files --pattern Rekounts-Setup-0.5.1.exe
           gh release download v0.5.0 --repo "$GITHUB_REPOSITORY" --dir files --pattern Rekounts-Setup-0.5.0.exe
           gh release download v0.4.4-preview.1 --repo "$GITHUB_REPOSITORY" --dir files --pattern Rekounts-Setup-0.4.4.exe
