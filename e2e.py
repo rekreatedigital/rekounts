@@ -55,7 +55,7 @@ def downloaded_with_a_browser():
     time.sleep(3); shot("open-anyway-3"); say("SecurityAgent shows:", dump("SecurityAgent", "gatekeeper-3") if pid_of("SecurityAgent") else None)
 
 
-def watch(): subprocess.Popen([sys.executable, "observer.py", str(OUT / "events.log")])
+def watch(): subprocess.Popen([sys.executable, "observer.py", str(OUT / "events.log")], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 if __name__ == "__main__":

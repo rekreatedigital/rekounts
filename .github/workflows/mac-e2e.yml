@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix: {machine: [macos-15, macos-15-intel]}
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 12
+    timeout-minutes: 11
     env:
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -35,15 +35,9 @@ jobs:
           python -m pip install -q pyobjc-framework-Quartz==11.1 pyobjc-framework-Cocoa==11.1 pyobjc-framework-ApplicationServices==11.1 sounddevice==0.4.7 numpy==1.26.4 > out/setup-pip.txt 2>&1 &
           wait
           tail -n 3 out/setup-*.txt; ls -l new old jfk.flac
-      - name: The published update steps
-        run: python -u published.py 2>&1 | tee out/log.txt
+      - name: Use it like a person
+        timeout-minutes: 8
+        run: python -u newuser.py 2>&1 | tee out/log.txt
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "published-${{ matrix.machine }}", path: out}
-      - name: What comes after
-        if: always()
-        env: {E2E_OUT: out2}
-        run: mkdir -p out2; python -u e2e.py 2>&1 | tee out2/log.txt
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: "after-${{ matrix.machine }}", path: out2}
+        with: {name: "newuser-${{ matrix.machine }}", path: out}

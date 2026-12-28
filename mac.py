@@ -368,6 +368,6 @@ def finish():
     for p in list((Path.home() / "Library/Logs/DiagnosticReports").glob("Rekounts*"))[:3]: shutil.copy(p, OUT / p.name)
     for n in ("logs/rekounts.log", "logs/rekounts-crash.log", "config.json"):
         if (DATA / n).exists(): shutil.copy(DATA / n, OUT / Path(n).name)
-    sh("sudo pkill -f 'log stream'", show=False)
+    sh("sudo pkill -f 'log stream'; pkill -f observer.py", show=False)
     print("\n===== SUMMARY")
     for ok, what, detail in results: print(("ok    " if ok else "FAIL  ") + what + (f"  [{detail[:400]}]" if detail else ""))

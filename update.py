@@ -21,7 +21,7 @@ SERVICE = {"Input Monitoring": "kTCCServiceListenEvent", "Accessibility": "kTCCS
 def prepare():
     # Privacy switches ask for an administrator. This machine is ours for some minutes: give it one more, with a known password.
     sh(f"sudo sysadminctl -addUser {ADMIN} -fullName Tester -password {PASSWORD} -admin 2>&1 | tail -n 2"); sh(f"dscl . -authonly {ADMIN} {PASSWORD}")
-    subprocess.Popen([sys.executable, "observer.py", str(OUT / "events.log")])
+    subprocess.Popen([sys.executable, "observer.py", str(OUT / "events.log")], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def hardware_click():
