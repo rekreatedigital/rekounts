@@ -6,7 +6,7 @@ import ctypes, hashlib, json, os, sqlite3, subprocess, sys, time, winreg, zipfil
 from ctypes import wintypes
 from pathlib import Path
 
-NEW, OLD = "0.5.1", (sys.argv[3] if len(sys.argv) > 3 else "0.4.3")
+NEW, OLD = "0.5.2", (sys.argv[3] if len(sys.argv) > 3 else "0.4.3")
 FILES = Path(sys.argv[2]).resolve(); OUT = Path("out").resolve(); OUT.mkdir(exist_ok=True)
 APP = Path(os.environ["LOCALAPPDATA"]) / "Programs/Rekounts"; EXE = APP / "Rekounts.exe"
 DATA = Path(os.environ["APPDATA"]) / "Rekounts"; LOG = DATA / "logs/rekounts.log"
