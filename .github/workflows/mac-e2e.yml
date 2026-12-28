@@ -25,7 +25,7 @@ jobs:
       - name: Fetch the two apps, the speech clip, the virtual microphone and the test tools
         run: |
           arch=$(uname -m); mkdir -p new old out
-          gh run download 52200196163 --repo "$GITHUB_REPOSITORY" --name "Rekounts-macos-$arch-preview" --dir new > out/setup-new.txt 2>&1 &
+          gh release download v0.5.0-mac-preview.1 --repo "$GITHUB_REPOSITORY" --pattern "Rekounts-macos-$arch-preview.dmg" --dir new > out/setup-new.txt 2>&1 &
           gh release download v0.4.4-preview.1 --repo "$GITHUB_REPOSITORY" --pattern "Rekounts-macos-$arch-preview.dmg" --dir old > out/setup-old.txt 2>&1 &
           curl -sS --fail --location --retry 3 --output jfk.flac https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.0.3/tests/data/jfk.flac &
           brew install --cask blackhole-2ch > out/setup-blackhole.txt 2>&1 &
@@ -33,7 +33,7 @@ jobs:
           wait
           tail -n 3 out/setup-*.txt; ls -l new old jfk.flac
       - name: Use it like a person
-        run: python -u update.py
+        run: python -u e2e.py
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: evidence, path: out}

@@ -12,6 +12,7 @@ PANES = {"Input Monitoring": "Privacy_ListenEvent", "Accessibility": "Privacy_Ac
 PASSWORD = "throwaway-Mac-1"          # of this test machine, which is deleted afterwards
 SHORT = dict(secs=5, expect=("fellow", "americans"), wait=45)
 ADMIN = "tester"
+SAYS = {"Input Monitoring": "monitor input", "Accessibility": "control your computer", "Microphone": "access your microphone"}
 SERVICE = {"Input Monitoring": "kTCCServiceListenEvent", "Accessibility": "kTCCServiceAccessibility", "Microphone": "kTCCServiceMicrophone"}
 
 
@@ -74,7 +75,8 @@ def answer_sheet(tag):
     parts = [e for _, e, _ in tree(s)]
     buttons = {attr(e, "AXTitle"): e for e in parts if attr(e, "AXRole") == "AXButton" and attr(e, "AXTitle")}
     fields = [e for e in parts if attr(e, "AXRole") == "AXTextField"]; texts = [attr(e, "AXValue") for e in parts if attr(e, "AXRole") == "AXStaticText"]
-    if fields:
+    if "Open" in buttons and "Cancel" in buttons: return False          # the file chooser
+    if any(attr(e, "AXSubrole") == "AXSecureTextField" for e in fields):
         if not attr(fields[-1], "AXEnabled"): return True          # it is still checking the password
         for e, v in ((fields[0], ADMIN), (fields[-1], PASSWORD)):
             AX.AXUIElementSetAttributeValue(e, "AXFocused", True); AX.AXUIElementSetAttributeValue(e, "AXValue", v); time.sleep(0.2)
@@ -96,13 +98,14 @@ def remembered(which):
 
 
 def pane(which):
-    sh(["open", f"x-apple.systempreferences:com.apple.preference.security?{PANES[which]}"], show=False)
-    for _ in range(30):
-        time.sleep(0.3); el = app_element("System Settings")
-        if el is not None and any(attr(e, "AXRole") == "AXStaticText" and attr(e, "AXValue") == which for w in attr(el, "AXWindows") or [] for e in (attr(w, "AXChildren") or [])): break
-        answer_sheet("late")
-    else: say("System Settings did not turn to", which)
-    time.sleep(0.8)
+    """Open one privacy list and wait until exactly that list is on the screen."""
+    for _ in range(2):
+        sh(["open", f"x-apple.systempreferences:com.apple.preference.security?{PANES[which]}"], show=False)
+        for _ in range(20):
+            time.sleep(0.3)
+            if answer_sheet("late"): continue
+            if any(attr(e, "AXRole") == "AXStaticText" and SAYS[which] in str(attr(e, "AXValue")) for e in everything("System Settings")): time.sleep(0.6); return
+    shot(f"no-{which}-list"); say("System Settings did not turn to", which)
 
 
 def row(name="Rekounts"):
@@ -196,6 +199,42 @@ def make_stale():
 
 def way_2_only_allow():
     make_stale(); by_hand("way2"); quit_app(); launch(); all_allowed("way 2: Allow... in Rekounts plus the switch is enough"); question("way2-after")
+
+
+def minus(which, tag):
+    pane(which); t, _ = row()
+    if t is None: return say(which, "-> Rekounts is not in the list")
+    click(t); time.sleep(0.6); shot(f"{tag}-{which}-selected"); pressed = button("System Settings", ("Remove",))
+    for _ in range(14):
+        time.sleep(0.4)
+        if not answer_sheet(f"{tag}-{which}") and row()[0] is None: break
+    say(which, "-> pressed", pressed, "| still in the list:", row()[0] is not None, "| macOS remembers:", remembered(which))
+
+
+def stroke(code, flags=0): key(code, True, flags); time.sleep(0.05); key(code, False, flags); time.sleep(0.05)
+
+
+def type_text(text):
+    for ch in text:
+        for down in (True, False):
+            e = Quartz.CGEventCreateKeyboardEvent(SRC, 0, down); Quartz.CGEventSetFlags(e, 0); Quartz.CGEventKeyboardSetUnicodeString(e, 1, ch); Quartz.CGEventPost(Quartz.kCGHIDEventTap, e)
+        time.sleep(0.02)
+
+
+def plus(which, tag):
+    """The + button: choose Rekounts from Applications."""
+    say(which, "-> pressed", button("System Settings", ("Add",)))
+    for _ in range(16):
+        time.sleep(0.5)
+        if not answer_sheet(f"{tag}-{which}") and any(attr(e, "AXRole") == "AXButton" and attr(e, "AXTitle") == "Open" for e in everything("System Settings")): break
+    else: shot(f"{tag}-{which}-no-chooser"); dump("System Settings", f"{tag}-{which}-no-chooser"); say("no file chooser seen; typing anyway")
+    stroke(5, 0x100000 | 0x20000); time.sleep(1.2); type_text(APP); time.sleep(1.0); shot(f"{tag}-{which}-typed"); stroke(36); time.sleep(1.2); shot(f"{tag}-{which}-chosen")
+    if not button("System Settings", ("Open",)): stroke(36)
+    key(56, True, 0x20002); key(56, False, 0)          # leave no Command key behind
+    for _ in range(16):
+        time.sleep(0.4)
+        if not answer_sheet(f"{tag}-{which}") and remembered(which).startswith("on"): break
+    time.sleep(0.8); answer_sheet(f"{tag}-{which}"); shot(f"{tag}-{which}-added"); say(which, "-> added with +, shown as on:", is_on(row()[1]), "| macOS remembers:", remembered(which))
 
 
 def way_3_minus():
