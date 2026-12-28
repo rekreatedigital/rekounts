@@ -679,29 +679,56 @@ def busy():
     step(slow_microphone, app, notepad)
 
 
+blocked, others = [], []         # was the clipboard really closed to everybody else; the threads of the other program
+u.CreateWindowExW.restype, u.CreateWindowExW.argtypes = w.HWND, [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.HWND, w.HANDLE, w.HANDLE, w.LPVOID]
+u.SetClipboardData.restype, u.SetClipboardData.argtypes = w.HANDLE, [w.UINT, w.HANDLE]; k.GlobalAlloc.restype, k.GlobalAlloc.argtypes = w.HANDLE, [w.UINT, ctypes.c_size_t]
+def occupy(seconds, new=None, copies_after=0):
+    """As another program does: open it, read everything (or copy something new `copies_after` seconds later), close it after `seconds`. Returns as soon as it is open.
+    It takes a window of its own: Windows lets two programs in at the same time if neither of them names one, and the app does not."""
+    is_open = threading.Event()
+    def work():
+        mine = u.CreateWindowExW(0, "Static", "e2e", 0, 0, 0, 0, 0, w.HWND(-3), None, None, None)
+        while not u.OpenClipboard(mine): time.sleep(.001)
+        is_open.set(); end = time.perf_counter() + seconds
+        if new:
+            time.sleep(copies_after); data = (new + "\0").encode("utf-16-le"); h = k.GlobalAlloc(2, len(data)); ctypes.memmove(k.GlobalLock(h), data, len(data)); k.GlobalUnlock(h); u.EmptyClipboard(); u.SetClipboardData(13, h)
+        else:
+            kind, before = 0, u.GetClipboardSequenceNumber()
+            while kind := u.EnumClipboardFormats(kind): u.GetClipboardData(kind)
+            if u.GetClipboardSequenceNumber() != before: say("   (reading alone changed the clipboard's number)")
+        time.sleep(max(0, end - time.perf_counter())); u.CloseClipboard(); u.DestroyWindow(mine)
+    others.append(threading.Thread(target=work)); others[-1].start(); is_open.wait(5); got_in = u.OpenClipboard(None); blocked.append(not got_in)
+    if got_in: u.CloseClipboard()
+
+
+def carry_on():
+    """Another program holds the clipboard just when the app wants to write, and the person does not wait for that: they begin the next dictation, or click into another window."""
+    app = new_computer(); debug_log(); app.start("standard model"); notepad, other = in_use(Notepad, Window); table = []
+    for what, seconds, after in [("the next dictation", *x) for x in ((0, .3), (.3, .15), (.8, .3))] + [("another window", *x) for x in ((0, .5), (.8, .2))]:
+        name, speaks = f"{what} {after} s later, clipboard busy for {seconds} s", what == "the next dictation"; say(f"----- {name}"); other.clear(); watch.target = notepad; notepad.clear(); copy("09171234567"); had, rows = clipboard(), len(history()); notepad.focus()
+        start, start_log = time.time(), LOG.stat().st_size; blocked.clear(); others.clear()
+        hold("second"); time.sleep(.1); key("ctrl"); key("win"); time.sleep(6)                # the words are ready, but the app waits as long as the hotkey is held (a silent dictation); it goes on within 10 ms after the keys are up
+        if seconds: occupy(seconds)
+        free = time.time() + seconds; key("win", False); key("ctrl", False); up_at = time.time(); time.sleep(after)
+        if speaks: hold("jfk", picture=f"{name} 1 talking")
+        else: other.focus(end=False)
+        [t.join(20) for t in list(others)]; wait_text(start, 2 if speaks else 1, limit=25 if speaks else 6); time.sleep(1.5); shot(f"{name} 2 after")
+        text, wrong, new, log, now = notepad.text(), other.text() or "", history()[rows:], app.log(start_log), clipboard(); there = copied()
+        for x in log.splitlines(): say("   log: " + x[:260])
+        say("   in front, seconds after the keys were up: " + ", ".join(f"{t - up_at:.2f} {v[1:]}" for t, v in watch.since(start, "front"))); say(f"   the clipboard was free again after {free - up_at:.2f} s; the field changed after " + ", ".join(f"{t - up_at:.2f} s" for t, _ in texts(start))); say(f"   gestures: {understood(log)}"); say(f"   History: {new}")
+        check(f"set-up: {name}: nobody else could open it then", blocked == ([True] if seconds else []), blocked or "not busy")
+        if speaks:
+            arrived = check(f"{name}: both texts arrive, in order", like(text, SECOND + " " + JFK) >= .85, repr(text)); check(f"{name}: the next dictation is recorded to its end", any(like(r[0], JFK) >= .9 for r in new), new)
+        else:
+            arrived = check(f"{name}: nothing is written into the other window", not wrong, repr(wrong)); check(f"{name}: the words are in Notepad, or at least in History", like(text, SECOND) >= .8 or any(like(r[0], SECOND) >= .8 for r in new), f"Notepad {text!r}, History {new}")
+        kept = check(f"{name}: what was copied is still there", now == had, f"on the clipboard: {there!r}"); table.append((what, after, seconds, "yes" if arrived else "NO", "kept" if kept else "LOST"))
+    say("   the person goes on with | after | clipboard busy for | the words are where they belong | copied text"); [say("   " + " | ".join(map(str, x))) for x in table]
+
+
 def shared_clipboard():
     """Another program uses the clipboard just when the app needs it: once while the app saves what was copied, once while it puts that back.
     Do the words arrive, and is the copied text still there afterwards? If the other program copies something new, that has to stay."""
-    app = new_computer(); app.start("standard model"); notepad, = in_use(Notepad); watch.target = notepad; table, blocked, others, NEW = [], [], [], "something new, 42"
-    u.CreateWindowExW.restype, u.CreateWindowExW.argtypes = w.HWND, [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.HWND, w.HANDLE, w.HANDLE, w.LPVOID]
-    u.SetClipboardData.restype, u.SetClipboardData.argtypes = w.HANDLE, [w.UINT, w.HANDLE]; k.GlobalAlloc.restype, k.GlobalAlloc.argtypes = w.HANDLE, [w.UINT, ctypes.c_size_t]
-    def occupy(seconds, new=None, copies_after=0):
-        """As another program does: open it, read everything (or copy something new `copies_after` seconds later), close it after `seconds`. Returns as soon as it is open.
-        It takes a window of its own: Windows lets two programs in at the same time if neither of them names one, and the app does not."""
-        is_open = threading.Event()
-        def work():
-            mine = u.CreateWindowExW(0, "Static", "e2e", 0, 0, 0, 0, 0, w.HWND(-3), None, None, None)
-            while not u.OpenClipboard(mine): time.sleep(.001)
-            is_open.set(); end = time.perf_counter() + seconds
-            if new:
-                time.sleep(copies_after); data = (new + "\0").encode("utf-16-le"); h = k.GlobalAlloc(2, len(data)); ctypes.memmove(k.GlobalLock(h), data, len(data)); k.GlobalUnlock(h); u.EmptyClipboard(); u.SetClipboardData(13, h)
-            else:
-                kind, before = 0, u.GetClipboardSequenceNumber()
-                while kind := u.EnumClipboardFormats(kind): u.GetClipboardData(kind)
-                if u.GetClipboardSequenceNumber() != before: say("   (reading alone changed the clipboard's number)")
-            time.sleep(max(0, end - time.perf_counter())); u.CloseClipboard(); u.DestroyWindow(mine)
-        others.append(threading.Thread(target=work)); others[-1].start(); is_open.wait(5); got_in = u.OpenClipboard(None); blocked.append(not got_in)
-        if got_in: u.CloseClipboard()
+    app = new_computer(); app.start("standard model"); notepad, = in_use(Notepad); watch.target = notepad; table, NEW = [], "something new, 42"
     def while_saving(*how):
         """The words are ready, but the app waits with them as long as the hotkey is held for the next dictation (a silent one here). It goes on within 10 ms after the keys are up."""
         hold("second"); time.sleep(.1); key("ctrl"); key("win"); time.sleep(6)
@@ -891,7 +918,7 @@ def administrator_part():
     step(dictation, "Notepad", app, notepad, "jfk", JFK, "09171234567"); step(dictation, "web page", app, edge, "physics", PHYSICS, "Old text: keep me! Ñandú 50%")
 
 
-def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part, "nowhere": nowhere, "lost-key": lost_key, "stress": stress, "busy": busy, "shared-clipboard": shared_clipboard, "second-mic": second_microphone, "privacy": privacy}[PART]()
+def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part, "nowhere": nowhere, "lost-key": lost_key, "stress": stress, "busy": busy, "shared-clipboard": shared_clipboard, "carry-on": carry_on, "second-mic": second_microphone, "privacy": privacy}[PART]()
 
 
 try: main()
