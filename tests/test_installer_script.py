@@ -191,6 +191,13 @@ def test_the_output_name_carries_the_version(script):
     assert "GetStringFileInfo(AppExe, PRODUCT_VERSION)" in script
 
 
+def test_an_unreadable_version_stops_the_build(script):
+    """Inno Setup turns a locked .exe into an empty version without a word."""
+    read = script.index("#define AppVersion GetStringFileInfo")
+    assert re.match(r'(;.*\n)*#if AppVersion == ""\n\s+#error ',
+                    script[script.index("\n", read) + 1:])
+
+
 def test_the_wizard_images_the_script_references_exist(script):
     pattern = _setting(script, "WizardSmallImageFile")
     matches = list(ISS.parent.glob(pattern))
