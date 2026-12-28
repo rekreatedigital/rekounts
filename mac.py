@@ -5,7 +5,7 @@ from pathlib import Path
 import AppKit, ApplicationServices as AX, objc, Quartz
 
 T0 = time.time()
-OUT = Path("out").resolve(); OUT.mkdir(exist_ok=True)
+OUT = Path(os.environ.get("E2E_OUT", "out")).resolve(); OUT.mkdir(exist_ok=True)
 BID = "com.rekreatedigital.rekounts"
 APP = "/Applications/Rekounts.app"
 DATA = Path.home() / "Library/Application Support/Rekounts"

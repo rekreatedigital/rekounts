@@ -1,13 +1,10 @@
-"""The released Mac app on a real Mac: the published update steps, a simpler way, and what a new user sees.
-
-Throwaway check for one release.
-"""
+"""What comes after the published steps: Nano, long and hands-free dictations, a free certificate, the first open. Throwaway check."""
 import os, struct, uuid
 
 from mac import *
 from update import *
 
-END = T0 + 5.6 * 60
+END = T0 + 4 * 60
 
 
 def chunks(data):
@@ -37,30 +34,15 @@ def icon():
             rep.representationUsingType_properties_(AppKit.NSBitmapImageFileTypePNG, {}).writeToFile_atomically_(str(OUT / f"icon-{name}-{px}.png"), True)
 
 
-def after_an_update():
-    """macOS remembers the old version, exactly as measured in the run before."""
-    quit_app(); sh("killall 'System Settings' universalAccessAuthWarn UserNotificationCenter", show=False); grant(BID, THREE, stale)
-
-
-def published_steps():
-    global stale
-    install(OLD, "old"); stale = requirement()[1]; install(NEW, "new"); sh(["shasum", "-a", "256", str(NEW)]); after_an_update(); launch(); shot("A-after-the-update"); say("Rekounts says:", state())
-    for which in ("Accessibility", "Input Monitoring"): minus(which, "A"); plus(which, "A")
-    switch("Microphone", False, "A"); switch("Microphone", True, "A"); quit_app(); launch(); all_allowed("published steps: everything counts afterwards"); question("A-after")
-    dictate("A-published-steps", **SHORT)
-    if question("A-while-dictating"):
-        say("answered:", button("UserNotificationCenter", ("Allow",))); time.sleep(1.5); say("macOS remembers:", {n: remembered(n) for n in PANES}); dictate("A-second-try", **SHORT)
-
-
-def simpler_steps():
-    """Quit Rekounts, take it out of both lists, open it, allow everything as on the first day."""
-    after_an_update()
-    for which in ("Accessibility", "Input Monitoring"): minus(which, "B")
-    launch(); question("B-first-start"); by_hand("B"); quit_app(); launch(); all_allowed("simpler steps: everything counts afterwards"); dictate("B-whole-clip-small-model")
+def quit_and_reopen():
+    """The published steps once more, but pressing 'Quit & Reopen' when macOS offers it, as many people will."""
+    CHOICE[0] = "Quit & Reopen"; quit_app(); sh("killall 'System Settings' universalAccessAuthWarn UserNotificationCenter", show=False); grant(BID, THREE, Path("/tmp/e2e-stale").read_text())
+    for which in ("Accessibility", "Input Monitoring"): minus(which, "Q")
+    launch(); question("Q-opened"); by_hand("Q"); quit_by_button(); launch(); all_allowed("with 'Quit & Reopen': everything counts"); dictate("Q-quit-and-reopen", **SHORT)
 
 
 def nano():
-    quit_app(); set_config(model="cohere-nano", language="en"); launch(); dictate("nano-model"); dictate("nano-hands-free", hands_free=True)
+    quit_app(); set_config(model="cohere-nano", language="en"); launch(); dictate("nano-model"); dictate("nano-33-seconds", times=3); dictate("nano-hands-free", hands_free=True); history()
 
 
 def downloaded_with_a_browser():
@@ -73,8 +55,13 @@ def downloaded_with_a_browser():
     time.sleep(3); shot("open-anyway-3"); say("SecurityAgent shows:", dump("SecurityAgent", "gatekeeper-3") if pid_of("SecurityAgent") else None)
 
 
+def watch(): subprocess.Popen([sys.executable, "observer.py", str(OUT / "events.log")])
+
+
 if __name__ == "__main__":
-    for s in (machine, microphone, prepare, icon, published_steps, simpler_steps, nano, downloaded_with_a_browser):
+    import cert
+    apple_silicon = os.uname().machine == "arm64"
+    for s in (watch, nano, after_the_paste, cert.sign_both, cert.first_version, cert.updated_version, cert.fake_app) if apple_silicon else (watch, quit_and_reopen, icon, downloaded_with_a_browser):
         if time.time() < END: step(s)
         else: results.append((False, f"{s.__name__} not reached in time", ""))
     finish()

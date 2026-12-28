@@ -12,6 +12,8 @@ PANES = {"Input Monitoring": "Privacy_ListenEvent", "Accessibility": "Privacy_Ac
 PASSWORD = "throwaway-Mac-1"          # of this test machine, which is deleted afterwards
 SHORT = dict(secs=5, expect=("fellow", "americans"), wait=45)
 ADMIN = "tester"
+CHOICE = ["Later"]          # the answer when System Settings says "until it is quit"
+ASKED = []                  # every time macOS wanted the password
 SAYS = {"Input Monitoring": "monitor input", "Accessibility": "control your computer", "Microphone": "access your microphone"}
 SERVICE = {"Input Monitoring": "kTCCServiceListenEvent", "Accessibility": "kTCCServiceAccessibility", "Microphone": "kTCCServiceMicrophone"}
 
@@ -81,10 +83,14 @@ def answer_sheet(tag):
         for e, v in ((fields[0], ADMIN), (fields[-1], PASSWORD)):
             AX.AXUIElementSetAttributeValue(e, "AXFocused", True); AX.AXUIElementSetAttributeValue(e, "AXValue", v); time.sleep(0.2)
         go = next((buttons[b] for b in ("Modify Settings", "OK", "Unlock") if b in buttons), None)
-        say("System Settings asks for an administrator:", texts[1:], "-> typed name and password"); press(go) if go is not None else None
+        say("System Settings asks for an administrator:", texts[1:], "-> typed name and password"); ASKED.append(tag); press(go) if go is not None else None
     else:
-        shot(f"{tag}-sheet"); go = next((b for b in ("Later", "Quit & Reopen", "OK") if b in buttons), None)
+        shot(f"{tag}-sheet"); go = next((b for b in (CHOICE[0], "Later", "OK") if b in buttons), None); at = log_size()
         say("System Settings says:", texts, "| buttons:", list(buttons), "-> pressed", go); press(buttons[go]) if go else None
+        if go == "Quit & Reopen":
+            t = time.time()
+            while time.time() - t < 60 and "Rekounts started" not in log_from(at): time.sleep(0.5)
+            say("Rekounts came back by itself:", "Rekounts started" in log_from(at), f"after {time.time() - t:.0f} s"); time.sleep(2)
     time.sleep(0.8); return True
 
 
@@ -108,6 +114,12 @@ def pane(which):
     shot(f"no-{which}-list"); say("System Settings did not turn to", which)
 
 
+def showing():
+    """Which privacy list is on the screen?"""
+    t = " ".join(str(attr(e, "AXValue")) for e in everything("System Settings") if attr(e, "AXRole") == "AXStaticText")
+    return next((w for w, s in SAYS.items() if s in t), None)
+
+
 def row(name="Rekounts"):
     text = None
     for e in everything("System Settings"):
@@ -121,7 +133,8 @@ def is_on(s): return None if s is None else str(attr(s, "AXValue")) == "1"
 
 
 def switch(which, on, tag):
-    pane(which); _, s = row(); want = "on" if on else "off"
+    if showing() != which: pane(which)
+    _, s = row(); want = "on" if on else "off"
     if s is None: shot(f"{tag}-{which}-no-row"); say(which, "-> Rekounts is not in the list"); return None
     if is_on(s) == on: say(which, "-> already looks", want, "| macOS remembers:", remembered(which)); return True
     press(s); t = time.time(); tried = False
@@ -158,13 +171,26 @@ def question(tag):
 
 
 def by_hand(tag):
-    """Allow... in Rekounts, answer macOS, move the switch: what our own instructions say."""
+    """In Rekounts' own window, from top to bottom: Allow..., answer macOS, move the switch."""
     say("Rekounts says:", state())
-    allow("Microphone"); time.sleep(2.5); question(f"{tag}-mic"); say("answered:", button("UserNotificationCenter", ("Allow", "OK"))); time.sleep(1)
-    for which in ("Input Monitoring", "Accessibility"):
-        allow(which); time.sleep(2.5); question(f"{tag}-{which}"); say("answered:", button("universalAccessAuthWarn", ("Open System Settings",))); time.sleep(2)
-        switch(which, True, tag)
-    time.sleep(1.5); say("Rekounts now says:", state()); grants("remembered:")
+    for which in ("Input Monitoring", "Accessibility", "Microphone"):
+        allow(which); time.sleep(2.5); q = question(f"{tag}-{which}"); say(f"after Allow... for {which}: macOS asks", "a question" if q else "NOTHING")
+        if which == "Microphone": say("answered:", button("UserNotificationCenter", ("Allow", "OK"))); time.sleep(1); continue
+        say("answered:", button("universalAccessAuthWarn", ("Open System Settings",)))
+        for _ in range(12):
+            time.sleep(0.5)
+            if showing() == which: break
+        t, s = row(); say("System Settings by itself shows:", showing(), "| Rekounts is in the list:", t is not None, "| on:", is_on(s)); switch(which, True, tag)
+    time.sleep(1.5); say("Rekounts now says:", state()); shot(f"{tag}-all-allowed"); grants("remembered:")
+
+
+def quit_by_button():
+    """The button 'Quit Rekounts' in its Permissions window."""
+    pressed = button("Rekounts", ("Quit Rekounts",))
+    for _ in range(30):
+        if not pid_of("Rekounts"): return say("pressed", pressed, "-> Rekounts is gone")
+        time.sleep(0.3)
+    say("Rekounts is still running after", pressed); quit_app()
 
 
 def all_allowed(what):
@@ -204,11 +230,11 @@ def way_2_only_allow():
 def minus(which, tag):
     pane(which); t, _ = row()
     if t is None: return say(which, "-> Rekounts is not in the list")
-    click(t); time.sleep(0.6); shot(f"{tag}-{which}-selected"); pressed = button("System Settings", ("Remove",))
+    n = len(ASKED); click(t); time.sleep(0.6); shot(f"{tag}-{which}-selected"); pressed = button("System Settings", ("Remove",))
     for _ in range(14):
         time.sleep(0.4)
         if not answer_sheet(f"{tag}-{which}") and row()[0] is None: break
-    say(which, "-> pressed", pressed, "| still in the list:", row()[0] is not None, "| macOS remembers:", remembered(which))
+    say(which, "-> pressed", pressed, "| still in the list:", row()[0] is not None, "| password asked:", len(ASKED) > n, "| macOS remembers:", remembered(which)); shot(f"{tag}-{which}-removed")
 
 
 def stroke(code, flags=0): key(code, True, flags); time.sleep(0.05); key(code, False, flags); time.sleep(0.05)
