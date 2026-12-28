@@ -3,7 +3,7 @@ import signal, uuid
 import confirm, final, lost, lost2, newuser, suite, update as upd, upgrade
 from confirm import *
 
-HOME_DMG = Path.home() / "Downloads" / NEW.name
+HOME_DMG = Path.home() / "Downloads" / NEW.name          # both versions have the same file name, as in the releases
 VOLUME = "Rekounts Preview"
 ASKERS = ("CoreServicesUIAgent", "universalAccessAuthWarn", "UserNotificationCenter", "SecurityAgent", "coreautha", "LocalAuthenticationRemoteService")
 PROGRAMS = {"TextEdit", "Finder", "Dock", "Window Server", "Control Center", "Notification Center", "Spotlight", "Python", "python", "Terminal", "Wallpaper", "loginwindow", "Rekounts", "System Settings"}
@@ -93,9 +93,10 @@ def type_password(d, tag):
     ASKED.append(tag); secure = [f for f in d[4] if attr(f, "AXSubrole") == "AXSecureTextField"]
     if secure:
         others = [f for f in d[4] if attr(f, "AXSubrole") != "AXSecureTextField"]; say("the name field says:", [attr(f, "AXValue") for f in others])
+        for f in others[:1]: AX.AXUIElementSetAttributeValue(f, "AXFocused", True); AX.AXUIElementSetAttributeValue(f, "AXValue", ADMIN); time.sleep(0.2)
         AX.AXUIElementSetAttributeValue(secure[0], "AXFocused", True); time.sleep(0.2); AX.AXUIElementSetAttributeValue(secure[0], "AXValue", PASSWORD); time.sleep(0.3); go = next((b for b in ("OK", "Unlock", "Allow", "Modify Settings", "Continue", "Open Anyway") if b in d[3]), None)
         say("typed the password, pressed", go); press(d[3][go]) if go else stroke(36)
-    else: say("cannot read the fields, typing on the keyboard"); type_text(PASSWORD); time.sleep(0.3); stroke(36)
+    else: say("cannot read the fields, typing on the keyboard"); stroke(48, 0x20002); stroke(0, 0x100008); type_text(ADMIN); time.sleep(0.2); stroke(48); type_text(PASSWORD); time.sleep(0.3); stroke(36)
 
 
 TYPED, SHEET = set(), upd.answer_sheet
@@ -150,15 +151,15 @@ def bundle_ok(): return Path(APP).exists() and sh(f"codesign --verify --strict {
 def finder_says(tag, known):
     """A question of the Finder, if there is one: note it and choose Replace."""
     for d in of_program("Finder"):
-        if VOLUME in d[1] or not d[2] or same(d) in known: continue
+        if VOLUME in d[1] or not d[2] or len(d[2]) > 8 or same(d) in known: continue
         known.add(same(d)); note(tag, d)
         if "Replace" in d[3]: press(d[3]["Replace"]); say("pressed Replace"); return True
     return False
 
 
-def open_and_drag(tag, again=False):
+def open_and_drag(tag, dmg, again=False):
     """1. Open the downloaded .dmg file. Drag Rekounts.app onto Applications (and choose Replace). 2. Eject the disk image."""
-    HOME_DMG.parent.mkdir(exist_ok=True); shutil.copy(NEW, HOME_DMG); sh(["xattr", "-w", "com.apple.quarantine", f"0083;{int(time.time()):x};Safari;{uuid.uuid4()}", str(HOME_DMG)]); before = requirement()[0] if again else None; t = time.time()
+    HOME_DMG.parent.mkdir(exist_ok=True); shutil.copy(dmg, HOME_DMG); sh(["xattr", "-w", "com.apple.quarantine", f"0083;{int(time.time()):x};Safari;{uuid.uuid4()}", str(HOME_DMG)]); before = requirement()[0] if again else None; t = time.time()
     subprocess.Popen(["open", str(HOME_DMG)]); seen = set(); got = None
     while time.time() - t < 60 and not got:
         for d in dialogs():
@@ -172,7 +173,7 @@ def open_and_drag(tag, again=False):
             time.sleep(0.7); asked = finder_says(f"{tag}-finder-asks", known) or asked; ok = bundle_ok() and (not again or (asked and requirement()[0] != before))
         shot(f"{tag}-after-the-drag"); again and check("guide, updating 2: Finder offers Replace", asked, asked)
     check(f"{tag}: dragging Rekounts.app onto Applications copies it", ok, f"{time.time() - t:.0f} s")
-    if not ok: say("copying it without the Finder instead"); install(NEW, "new")
+    if not ok: say("copying it without the Finder instead"); install(dmg, "by-script")
     q = sh(["xattr", "-p", "com.apple.quarantine", APP], show=False)[1]; say("the mark 'from the internet' on the app:", q)
     if "No such xattr" in q: sh(f"xattr -r -w com.apple.quarantine '0083;{int(time.time()):x};Safari;{uuid.uuid4()}' {APP}")
     sh(["hdiutil", "detach", "-force", f"/Volumes/{VOLUME}"], show=False); say("installed:", version(), requirement()[0])
@@ -253,18 +254,41 @@ def menu_icon(tag, choose=None):
 
 
 # --- the parts ----------------------------------------------------------------------------------------
-def install_new(): within(200, "1 open and drag", open_and_drag, "1-install")
+def usable(tag):
+    """Do newly started programs get their windows here at all? Checked with Apple's own programs before anything is said about ours."""
+    ok = {}
+    for name in ("TextEdit", "System Settings"):
+        t = time.time(); sh(["open", "-a", name] + ([str(OUT / f"probe-{tag}.txt")] if name == "TextEdit" else []), timeout=30); w = wait_for(45, lambda: of_program(name)); ok[name] = bool(w); say(f"{name}: window after {time.time() - t:.0f} s:" if w else f"{name}: NO window after 45 s", [x[1] for x in w or []])
+    shot(f"probe-{tag}"); return all(ok.values())
+
+
+def why_not():
+    sh("uptime; ps -Ao pid,pcpu,state,time,comm -r | head -14"); sh("ps -Ao pid,pcpu,state,time,comm | grep -i -E 'iconservices|WindowServer|opendirectoryd|cfprefsd|lsd$' "); sh("system_profiler SPDisplaysDataType 2>/dev/null | head -24", timeout=40)
+    for name in ("TextEdit", "System Settings"):
+        pid = pid_of(name)
+        if pid: sh(["sample", str(pid), "2", "-file", str(OUT / f"sample-{name.replace(' ', '-')}.txt")], show=False, timeout=60); f = OUT / f"sample-{name.replace(' ', '-')}.txt"; f.exists() and print("      " + "\n      ".join(f.read_text("utf-8", "replace").splitlines()[18:62]), flush=True)
+    sh("log show --last 3m --style compact --predicate 'process == \"TextEdit\" AND (messageType == error OR messageType == fault)' 2>/dev/null | tail -25 | cut -c1-260", timeout=90)
+
+
+def machine_works():
+    (OUT / "probe-1.txt").write_text(""); (OUT / "probe-2.txt").write_text("")
+    if usable("1"): check("test setup: Apple's own programs show their windows on this Mac", True); return
+    why_not(); say("trying to wake the icon service"); sh("sudo killall -9 iconservicesd iconservicesagent; killall Dock; killall -9 TextEdit 'System Settings'"); time.sleep(8)
+    if not check("test setup: Apple's own programs show their windows on this Mac", usable("2")): why_not(); finish(); say("NOTHING ABOUT REKOUNTS CAN BE TESTED HERE"); sys.stdout.flush(); os._exit(0)
+
+
+def install_new(): within(200, "1 open and drag", open_and_drag, "1-install", OLD)
 def start_new(): within(520, "3 first open", first_open, "3-new"); pid_of("Rekounts") or clean_start()
 def links(): within(60, "links to the settings", settings_links)
 def allow_new(): within(230, "5 allow", allow_all, "5-new"); by_script_if_needed()
 def reopen_new(): reopen("6-new"); menu_icon("6-new")
-def dictate_new(): within(150, "first dictation", dictate_or_follow_the_guide, "7-first-dictation"); w = dialogs(); check("a dictation raises no question of macOS", not w, [same(d) for d in w]); w and note("question-after-dictation", w[0])
+def dictate_new(): OLD_ONE.append(version()); within(150, "first dictation", dictate_or_follow_the_guide, "7-first-dictation"); w = dialogs(); check("a dictation raises no question of macOS", not w, [same(d) for d in w]); w and note("question-after-dictation", w[0])
 
 
 def update_1_quit():
     global BEFORE
     menu_icon("u1", "Quit"); check("guide, updating 1: Quit in the menu of the menu-bar icon ends Rekounts", not pid_of("Rekounts")); quit_app(); set_config(sound_volume=0.05); BEFORE = entries()
-def update_2_replace(): within(200, "update 2 replace", open_and_drag, "u2", True)
+def update_2_replace(): within(200, "update 2 replace", open_and_drag, "u2", NEW, True)
 
 
 def update_3_minus():
@@ -286,5 +310,6 @@ def update_6_dictate():
 
 BEFORE = []
 if __name__ == "__main__":
-    run((about, machine, screen, microphone, prepare, own_password, install_new, start_new, links, allow_new, reopen_new, dictate_new,
-         old_version, update_1_quit, update_2_replace, update_3_minus, update_4_open, update_5_allow, update_6_dictate, late, own, suite.quit_at_once, new_icon))
+    # a new person installs the earlier preview (same windows, same steps), and later updates to the published one
+    run((about, machine, screen, machine_works, microphone, prepare, install_new, start_new, links, allow_new, reopen_new, dictate_new,
+         update_1_quit, update_2_replace, update_3_minus, update_4_open, update_5_allow, update_6_dictate, late, own, suite.quit_at_once, new_icon))

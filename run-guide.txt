@@ -1,1 +1,1 @@
-the guide on macOS 26, Intel
+the guide on macOS 26, Intel, second try: first check that windows work on that machine
