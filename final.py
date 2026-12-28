@@ -107,13 +107,28 @@ def dropped(name, run):
     at = log_size(); run(); text = log_from(at); n = text.count("dropped a key"); check(f"{name}: the log says 'dropped a key'", n >= 1, f"{n} times")
 
 
+def look_at(pid, tag):
+    sh(f"ps -o pid,state,pri,nice,pcpu,time -p {pid}"); sh(f"sudo taskinfo {pid} 2>/dev/null | grep -i -E 'suppress|suspend|throttle|darwin|role|latency|run state|App Nap|boost' | head -30"); sh(["sample", str(pid), "2", "-file", str(OUT / f"sample-{tag}.txt")], show=False, timeout=40)
+
+
+def c_lock_watch():
+    """Control+Command+Q while somebody talks: nothing may be kept. And what does Rekounts do behind the lock screen?"""
+    name = "C-plain-lock"; fresh(name); pid = pid_of("Rekounts"); look_at(pid, "before-the-lock"); before, at, n = entries(), log_size(), len(watcher()); p = subprocess.Popen(["afplay", str(CLIP)]); time.sleep(0.5)
+    press_the_lock_keys(); time.sleep(0.05); key(CMD, False, F_CTRL); time.sleep(0.03); key(CTRL, False, 0); t = time.time()
+    while not locked() and time.time() - t < 6: time.sleep(0.05)
+    say("locked:", locked(), f"{time.time() - t:.2f} s after the keys were up | the watcher saw:", seen_since(n)); p.wait(); time.sleep(3)
+    say("log so far:"); trace(log_from(at)); size = log_size(); look_at(pid, "locked-1"); time.sleep(8); say("new log lines in the last 10 s:", log_size() - size, "bytes")
+    n = len(watcher()); size = log_size(); hotkey_down(); time.sleep(3); say("LOCKED, hotkey held (control, command):", held(), "| Rekounts:", doing(at)); hotkey_up(); time.sleep(12); say("the watcher saw:", seen_since(n)); say("Rekounts wrote:", repr(log_from(size)[-600:])); look_at(pid, "locked-2"); shot("C-locked")
+    new = entries()[len(before):]; check("C. Control+Command+Q: nothing is kept", not new, f"History {new}"); check("C. Rekounts is still working behind the lock screen", log_size() > size, "its log goes on" if log_size() > size else "nothing in its log although the hotkey was held")
+
+
 def d_control_fixed(): dropped("D-control", d_control)
 def d_command_fixed(): dropped("D-command", d_command)
 def nano(): quit_app(); set_config(model="cohere-nano", language="en"); launch(); dictate("4-nano")
 
 
 if __name__ == "__main__":
-    parts = {"first": (machine, screen, microphone, prepare, new_user, update_from_050), "second": (prepare, still_allowed, d_control_fixed, d_command_fixed) + ((nano,) if os.uname().machine == "arm64" else ())}
+    parts = {"first": (machine, screen, microphone, prepare, new_user, update_from_050), "second": (prepare, still_allowed, d_control_fixed, d_command_fixed) + ((nano,) if os.uname().machine == "arm64" else ()) + (c_lock_watch,)}
     for s in parts[PART]:
         if time.time() < END: step(s)
         else: results.append((False, f"{s.__name__} not reached in time", ""))
