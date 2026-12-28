@@ -7,11 +7,16 @@ hotkey dead for the session with no signal. The watchdog polls OS ground truth
 the logic is exercised here with no real hook and no OS calls. tick() is driven
 directly (the daemon loop just calls it on an interval).
 """
+import threading
+
 import pytest
 from pynput import keyboard
 
-from rekounts.hotkey_manager import HotkeyManager, HotkeyWatchdog, _InlineDispatcher
-from tests.test_hotkey_manager import SpyListener
+from rekounts.hotkey_manager import (
+    HotkeyManager, HotkeyWatchdog, _Combo, _InlineDispatcher, _key_tokens,
+    _pollable_vks, parse_hotkey,
+)
+from tests.test_hotkey_manager import FakeScheduler, SpyListener
 
 
 class Clock:
@@ -261,3 +266,194 @@ def test_start_and_stop_are_safe():
     wd, state, calls, clock = make()
     wd.start()
     wd.stop()                          # daemon thread exits on the stop event
+
+
+# --- a key whose release we never see (Win+L: it comes up on the lock screen) ---
+CTRL, WIN = keyboard.Key.ctrl, keyboard.Key.cmd
+CODES = {key: _pollable_vks(_key_tokens(key)) for key in (CTRL, WIN)}   # of this system
+BOTH_WAYS = pytest.mark.parametrize("first,second", [
+    (WIN, CTRL), (CTRL, WIN)])
+
+
+class Keys:
+    """A keyboard: the hotkey's hook on one side, what the OS knows on the other."""
+
+    def __init__(self, monkeypatch, start=None, stop=None, dispatcher=None):
+        monkeypatch.setattr(keyboard, "Listener", SpyListener)
+        monkeypatch.setattr(HotkeyWatchdog, "start", lambda self: None)
+        self.held, self.calls, self.clock = set(), [], Clock()
+        self.mgr = HotkeyManager(
+            "ctrl+win", start or (lambda: self.calls.append("start")),
+            stop or (lambda: self.calls.append("stop")),
+            on_cancel=lambda: self.calls.append("cancel"),
+            dispatcher=dispatcher, clock=self.clock, scheduler=FakeScheduler(),
+            key_state=lambda code: code in self.held)
+        self.mgr.start()
+
+    def down(self, key):
+        self.held |= CODES[key]
+        self.mgr._listener.on_press(key)
+
+    def up(self, key, seen=True):
+        self.held -= CODES[key]
+        if seen:
+            self.mgr._listener.on_release(key)
+
+    def wait(self, ticks=1):
+        _tick(self.mgr._watchdog, self.clock, ticks)
+
+
+@pytest.fixture
+def keys(monkeypatch):
+    assert all(CODES.values())
+    k = Keys(monkeypatch, dispatcher=_InlineDispatcher())
+    yield k
+    k.mgr.stop()
+
+
+@BOTH_WAYS
+def test_a_key_released_on_the_lock_screen_does_not_arm_the_hotkey(keys, first, second):
+    keys.down(first)
+    keys.up(first, seen=False)
+    keys.wait(2)
+    for _ in range(2):                  # Ctrl+A, Ctrl+C: used to latch hands-free
+        keys.down(second)
+        keys.clock.advance(0.05)
+        keys.up(second)
+        keys.clock.advance(0.1)
+    assert not keys.calls and keys.mgr.gesture.state == "IDLE"
+    keys.down(first)                    # and the hotkey itself still works
+    keys.down(second)
+    keys.wait(4)
+    keys.up(second)
+    assert keys.calls == ["start", "stop"]
+
+
+@BOTH_WAYS
+def test_a_key_that_is_really_held_is_never_dropped(keys, first, second):
+    keys.down(first)
+    keys.wait(40)
+    keys.down(second)
+    assert keys.calls == ["start"]
+
+
+@BOTH_WAYS
+def test_a_press_the_os_does_not_know_yet_is_kept(keys, first, second):
+    # The hook hears of a press a moment before the OS counts the key as down,
+    # and the poll can fall right in between. Also straight after a lost release.
+    for lost_before in (False, True):
+        if lost_before:
+            keys.down(first)
+            keys.up(first, seen=False)
+            keys.wait(1)
+        keys.mgr._listener.on_press(first)
+        keys.wait(1)
+        keys.held |= CODES[first]
+        keys.wait(3)
+        keys.down(second)
+        assert keys.calls == ["start"]
+        keys.wait(4)
+        keys.up(second)
+        keys.up(first)
+        assert keys.calls == ["start", "stop"]
+        keys.calls.clear()
+
+
+def test_a_held_hotkey_is_left_to_the_other_repair(keys):
+    keys.down(CTRL)
+    keys.down(WIN)
+    keys.wait(5)
+    assert keys.calls == ["start"]
+    keys.up(WIN, seen=False)
+    keys.wait(2)
+    assert keys.calls == ["start", "stop"]
+    keys.up(CTRL)
+    keys.wait(5)
+    assert keys.calls == ["start", "stop"] and not keys.mgr._combo._pressed
+
+
+def test_a_shortcut_right_after_the_lost_release_is_only_a_tap(keys):
+    # Nobody is back from the lock screen this fast. Still: what one poll has
+    # seen counts on, and the second shortcut does not latch a recording.
+    keys.down(WIN)
+    keys.up(WIN, seen=False)
+    keys.wait()                         # 0.15 s: reads up for the first time
+    keys.clock.advance(0.10)
+    keys.down(CTRL)                     # Ctrl+A
+    keys.clock.advance(0.05)
+    keys.mgr._watchdog.tick()
+    keys.clock.advance(0.03)
+    keys.up(CTRL)
+    keys.clock.advance(0.12)
+    keys.mgr._watchdog.tick()           # reads up again
+    keys.clock.advance(0.04)
+    keys.down(CTRL)                     # Ctrl+C
+    keys.up(CTRL)
+    assert keys.mgr.gesture.state == "TAP_WAIT"
+    keys.mgr.gesture._tap_wait_expired()
+    assert keys.calls == ["start", "cancel"]        # thrown away, never written
+
+
+@pytest.mark.parametrize("busy_with", ["opening", "closing"])
+def test_a_double_tap_survives_a_slow_microphone(monkeypatch, busy_with):
+    # The worker is busy, so the taps wait in line. Compared with the keyboard,
+    # they looked like lost releases, and the hands-free recording never came.
+    entered, go_on, done = threading.Event(), threading.Event(), threading.Event()
+
+    def slow():
+        entered.set()
+        assert go_on.wait(5)
+    keys = Keys(monkeypatch, **{"start" if busy_with == "opening" else "stop": slow})
+    try:
+        keys.down(CTRL)
+        keys.down(WIN)
+        if busy_with == "closing":      # a hold ends, and Ctrl stays down
+            keys.mgr._dispatcher.submit(lambda: keys.clock.advance(0.6))
+            keys.mgr._dispatcher.submit(done.set)
+            assert done.wait(5)
+            done.clear()
+        keys.up(WIN)
+        taps = 1 if busy_with == "opening" else 2
+        assert entered.wait(5)
+        keys.wait()
+        for _ in range(taps):
+            keys.down(WIN)
+            keys.up(WIN)
+        keys.up(CTRL)
+        keys.wait(4)
+        go_on.set()
+        keys.mgr._dispatcher.submit(done.set)
+        assert done.wait(5)
+        assert keys.mgr.gesture.state == "HANDS_FREE"
+    finally:
+        go_on.set()
+        keys.mgr.stop()
+
+
+@pytest.mark.parametrize("hotkey,char,code", [("ctrl+/", "/", 0xBF), ("ctrl+1", "1", 0x61)])
+def test_the_key_that_was_really_pressed_is_the_one_to_poll(hotkey, char, code):
+    # "/" has no code we know beforehand, and this "1" is the number pad's.
+    calls, held = [], {code}
+    combo = _Combo(parse_hotkey(hotkey), lambda now: calls.append("down"),
+                   lambda now: calls.append("up"))
+    combo.press(keyboard.KeyCode.from_char(char), keyboard.KeyCode.from_vk(code))
+    for _ in range(5):
+        combo.forget_released(held.__contains__)
+    combo.press(CTRL)
+    held |= CODES[CTRL]
+    for _ in range(5):
+        combo.reconcile(held.__contains__)
+    assert calls == ["down"]
+    held.clear()
+    combo.reconcile(held.__contains__)
+    assert calls == ["down", "up"]
+
+
+def test_a_key_without_any_code_is_left_alone():
+    calls = []
+    combo = _Combo(parse_hotkey("ctrl+/"), calls.append, calls.append)
+    combo.press(keyboard.KeyCode.from_char("/"))
+    for _ in range(5):
+        combo.forget_released(lambda code: False)
+    combo.press(CTRL)
+    assert len(calls) == 1

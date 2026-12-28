@@ -35,6 +35,7 @@ hardware; MME and DirectSound go through the Windows mixer, which resamples.
 DirectSound wins over MME only because MME truncates the names.
 """
 
+import ctypes
 import logging
 import sys
 import threading
@@ -58,15 +59,93 @@ def ensure_initialized(sd):
         _needs_init = False
 
 
-def rescan_if_idle(sd):
-    """Refresh a frozen Windows device table. Caller holds audio_lock."""
-    global _next_rescan, _needs_init
-    if sys.platform != "win32" or _open_streams or time.monotonic() < _next_rescan:
+class _WaveInCaps(ctypes.Structure):
+    _fields_ = [("wMid", ctypes.c_uint16), ("wPid", ctypes.c_uint16),
+                ("vDriverVersion", ctypes.c_uint32), ("szPname", ctypes.c_wchar * 32),
+                ("dwFormats", ctypes.c_uint32), ("wChannels", ctypes.c_uint16),
+                ("wReserved1", ctypes.c_uint16)]
+
+
+def _windows_inputs():
+    """The recording devices Windows lists right now, and which is its default.
+
+    Only names are read, no device is opened, and it takes about a millisecond.
+    ``None`` where that is not possible.
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        winmm = ctypes.WinDLL("winmm")
+        winmm.waveInGetDevCapsW.argtypes = [
+            ctypes.c_size_t, ctypes.c_void_p, ctypes.c_uint32]
+        winmm.waveInMessage.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
+        names, caps = [], _WaveInCaps()
+        for device in range(winmm.waveInGetNumDevs()):
+            failed = winmm.waveInGetDevCapsW(
+                device, ctypes.byref(caps), ctypes.sizeof(caps))
+            names.append("" if failed else caps.szPname)
+        default, flags = ctypes.c_uint32(0xFFFFFFFF), ctypes.c_uint32()
+        winmm.waveInMessage(                  # WAVE_MAPPER, DRVM_MAPPER_PREFERRED_GET
+            0xFFFFFFFF, 0x2015, ctypes.byref(default), ctypes.byref(flags))
+        return tuple(names), default.value
+    except Exception as error:
+        log.warning("Could not read Windows' microphones (%s)", type(error).__name__)
+        return None
+
+
+# What Windows listed when PortAudio last read its table. PortAudio does that when
+# sounddevice is imported, which audio_recorder does right before this module.
+_listed = _windows_inputs()
+
+
+def inputs_changed():
+    """Whether microphones came, went or changed roles since PortAudio looked."""
+    now = _windows_inputs()
+    return now is not None and now != _listed
+
+
+def ensure_current(sd):
+    """Have PortAudio look again if Windows lists other microphones than before.
+
+    PortAudio reads them once. An app that starts with Windows, before the
+    headset is plugged in, kept recording from the old default microphone, or
+    from none at all. Caller holds audio_lock.
+    """
+    ensure_initialized(sd)
+    if inputs_changed():
+        rescan_if_idle(sd, changed=True)    # not possible now? then at the next call
+
+
+NO_MICROPHONE = "No microphone found. Connect one, then try again."
+
+
+def has_input(sd):
+    """Whether there is a microphone at all. Windows is asked first: PortAudio
+    also lists empty microphone sockets."""
+    listed = _windows_inputs()
+    if listed is not None:
+        return bool(listed[0])
+    return any(d.get("max_input_channels", 0) > 0 for d in sd.query_devices())
+
+
+def rescan_if_idle(sd, changed=False):
+    """Refresh a frozen Windows device table. Caller holds audio_lock.
+
+    At most every 10 seconds, unless Windows' own list has ``changed``: somebody
+    who has just plugged in a headset tries again at once.
+    """
+    global _next_rescan, _needs_init, _listed
+    if sys.platform != "win32" or _open_streams:
+        return False
+    if not changed and time.monotonic() < _next_rescan:
         return False
     # Check both private APIs before taking a working backend down.
     if not all(callable(getattr(sd, fn, None)) for fn in ("_terminate", "_initialize")):
         return False
     _next_rescan = time.monotonic() + 10
+    # Read before PortAudio looks: a change in between is then seen next time.
+    now = _windows_inputs()
     try:
         sd._terminate()
         _needs_init = True
@@ -78,6 +157,7 @@ def rescan_if_idle(sd):
         # Give the backend another chance now. If this also fails, the next
         # lookup retries initialization independently of the rescan cooldown.
         ensure_initialized(sd)
+    _listed = now
     return True
 
 
@@ -199,7 +279,7 @@ def _query(devices, hostapis):
     try:
         import sounddevice as sd
         with audio_lock:
-            ensure_initialized(sd)
+            ensure_current(sd)
             if devices is None:
                 devices = [dict(d) for d in sd.query_devices()]
             if hostapis is None:
@@ -237,9 +317,10 @@ def list_microphones(devices=None, hostapis=None):
     ``sounddevice.query_devices()`` / ``query_hostapis()``; both are queried
     live when omitted.
 
-    Note: PortAudio caches its device table at initialisation, so a mic plugged
-    in after the app started may not appear until restart. That is a PortAudio
-    limitation, not a caching layer of ours - each call re-reads the table.
+    Note: PortAudio caches its device table at initialisation. On Windows
+    ``ensure_current`` has it look again when microphones came or went, unless
+    one is being recorded from. Elsewhere a mic plugged in after the app started
+    may not appear until restart.
     """
     devices, hostapis = _query(devices, hostapis)
 

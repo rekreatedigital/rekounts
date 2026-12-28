@@ -5,8 +5,8 @@ import numpy as np
 import sounddevice as sd
 
 from rekounts.device_utils import (
-    audio_lock, close_input_stream, ensure_initialized, open_input_stream,
-    rescan_if_idle, resolve_input_device,
+    NO_MICROPHONE, audio_lock, close_input_stream, ensure_current, has_input,
+    inputs_changed, open_input_stream, rescan_if_idle, resolve_input_device,
 )
 
 SAMPLE_RATE = 16000  # faster-whisper expects 16 kHz mono
@@ -20,7 +20,7 @@ def _resolve(name):
     WDM-KS duplicates (only DirectSound and MME can capture at our 16 kHz) and
     refuse to open ASIO or pseudo devices.
     """
-    ensure_initialized(sd)
+    ensure_current(sd)
     try:
         hostapis = [dict(h) for h in sd.query_hostapis()]
     except Exception:
@@ -129,6 +129,21 @@ class AudioRecorder:
         )
         self._open_device_index = idx
 
+    def _open_for_recording(self, idx):
+        """Open the microphone, with one more try after looking for it again: one
+        that was unplugged and plugged back in is a new device to Windows."""
+        try:
+            self._open_stream(idx)
+            return
+        except Exception:
+            if rescan_if_idle(sd):
+                idx = self._resolve_device()
+            elif has_input(sd):
+                raise
+        if not has_input(sd):
+            raise RuntimeError(NO_MICROPHONE)
+        self._open_stream(idx)
+
     def _drop_preroll(self):
         with self._lock:
             self._preroll.clear()
@@ -187,10 +202,16 @@ class AudioRecorder:
     # --- recording ---------------------------------------------------------
     def start(self) -> None:
         with audio_lock:
+            if (self._stream is not None and inputs_changed()
+                    and (self._resolve_name() is None or self.fell_back_to_default)):
+                # The pre-roll stream still uses the old default microphone, and
+                # the list cannot be read again while any stream is open. One
+                # that was chosen by name stays, with what it has buffered.
+                self._close_stream()
             idx = self._resolve_device(rescan=True)
             if self.preroll_seconds > 0:
                 if self._stream is None or self._open_device_index != idx:
-                    self._open_stream(idx)
+                    self._open_for_recording(idx)
                 with self._lock:
                     self._frames = list(self._preroll)
                     self._recording = True
@@ -198,7 +219,7 @@ class AudioRecorder:
                 with self._lock:
                     self._frames = []
                     self._recording = True
-                self._open_stream(idx)
+                self._open_for_recording(idx)
 
     def _end_capture(self, *, discard=False):
         with self._lock:

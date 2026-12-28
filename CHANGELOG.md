@@ -7,6 +7,27 @@ The version string lives in one place — `rekounts/__init__.py` — and
 everything else (`pyproject.toml`, the `.exe` file properties) reads it from
 there.
 
+## [0.5.2] — 2026-12-28
+
+For Windows only; on a Mac, 0.5.0 stays the newest preview. **Please update:** the
+first point is about your privacy.
+
+- **Rekounts no longer starts listening by itself after you lock your PC.** When
+  the Windows key came up on the lock screen (Win+L) or over an administrator
+  question, Rekounts went on believing it was held. From then on, two quick
+  shortcuts such as Ctrl+A, Ctrl+C could start a hands-free recording, and what was
+  said nearby was typed into the app in front and kept in History. Versions 0.3.0
+  to 0.5.1 could do this. Rekounts never sends your words anywhere, but have a look:
+  lines in History that you did not dictate may come from this.
+- **A microphone you connect later is used.** With the microphone set to "System
+  default", Rekounts kept to what Windows had when it started. Without a microphone
+  at that moment, every dictation failed until you restarted it. Now it follows
+  Windows, and new microphones show up in Settings and in the tray menu.
+- **The double tap for hands-free works with slow microphones too.** When one took
+  longer than a moment to open, the second tap was lost.
+- Without any microphone it says "No microphone found" instead of "Error querying
+  device -1".
+
 ## [0.5.1] — 2026-12-28
 
 For Windows only; on a Mac, 0.5.0 stays the newest preview.
