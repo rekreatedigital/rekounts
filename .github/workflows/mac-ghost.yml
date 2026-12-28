@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: mkdir -p out && python -m pip install -q pyobjc-framework-Quartz==11.1 pyobjc-framework-Cocoa==11.1 pyobjc-framework-ApplicationServices==11.1 sounddevice==0.4.7 numpy==1.26.4 2>&1 | tail -n 3
+      - run: mkdir -p out new old && touch new/none.dmg old/none.dmg && python -m pip install -q pyobjc-framework-Quartz==11.1 pyobjc-framework-Cocoa==11.1 pyobjc-framework-ApplicationServices==11.1 sounddevice==0.4.7 numpy==1.26.4 2>&1 | tail -n 3
       - name: Does macOS count a Cmd+V as a modifier key?
         timeout-minutes: 5
         run: python -u ghost.py ghost 2>&1 | tee out/log.txt
