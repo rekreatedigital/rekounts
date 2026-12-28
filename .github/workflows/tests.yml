@@ -219,21 +219,8 @@ jobs:
           --report "$GITHUB_WORKSPACE/build/macos-dictation-smoke.json"
 
       - name: Fetch the Nano speech model
-        # From its publisher, so this works before the files are on our own
-        # release host. ensure_model finds them in the Hugging Face cache layout
-        # and accepts nothing but the exact bytes listed in the manifest.
-        env:
-          HF_HUB_CACHE: ${{ github.workspace }}/build/hf
-          REPO: istupakov/cohere-transcribe-2.0-nano-onnx
-          COMMIT: f9ea5867af8688f80787dc1eac46125de7d4d30b
-        run: |
-          folder="$HF_HUB_CACHE/models--${REPO/\//--}/snapshots/$COMMIT"
-          mkdir -p "$folder"
-          for file in config.json vocab.txt encoder-model.int8.onnx decoder-model.int8.onnx; do
-            curl --fail --location --retry 3 --silent --show-error \
-              --output "$folder/$file" "https://huggingface.co/$REPO/resolve/$COMMIT/$file"
-          done
-          python -c "from rekounts.models import ensure_model; ensure_model('cohere-nano')"
+        # From our own release host, exactly as a user's computer does it.
+        run: python -c "from rekounts.models import ensure_model; ensure_model('cohere-nano')"
 
       - name: Long-dictation smoke check with the Nano engine (bundled)
         run: >-
