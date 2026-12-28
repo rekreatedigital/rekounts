@@ -37,7 +37,7 @@ jobs:
           tail -n 3 out/setup-*.txt; ls -l new old jfk.flac
       - name: Use it like a person
         timeout-minutes: 10
-        run: python -u lost.py 2>&1 | tee out/log.txt
+        run: python -u lost2.py 2>&1 | tee out/log.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "lost-${{ matrix.machine }}", path: out}
