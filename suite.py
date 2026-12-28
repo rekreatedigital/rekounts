@@ -1,0 +1,116 @@
+"""One suite for every version. Throwaway check.
+
+paste: a text program that reacts late, the person's own Cmd+V right after a dictation, two dictations in a row, quitting at once, a busy Mac
+quiet: App Nap as on a normal Mac (lock and unlock, a minute of doing nothing without the pill), the lock screen, quitting while the speech engine calculates
+"""
+import signal
+import lost, lost2, behind, busy
+from busy import *
+
+PART = sys.argv[1]; END = T0 + float(sys.argv[2]) * 60
+load = []
+
+
+def talk(secs=3.0): hotkey_down(); time.sleep(0.5); subprocess.run(["afplay", "-t", str(secs), str(CLIP)]); time.sleep(0.2); hotkey_up(); return time.time()
+
+
+def words_come(t, times=1, limit=90):
+    """Wait until the dictated words are in the letter; how long did it take?"""
+    while time.time() - t < limit:
+        if words(textedit_text()).count("fellow") >= times: return time.time() - t
+        if "old clipboard" in (textedit_text() or ""): return None
+        time.sleep(0.03)
+    return None
+
+
+def board(): return sh(["pbpaste"], show=False)[1]
+
+
+# --- paste -----------------------------------------------------------------------------------------
+def late_program():
+    for late in (0.3, 0.6, 0.9): open_doc(f"late-{late}"); kind = speak(f"late-{late}", late=late); check(f"the text program reacts {late} s late: the words arrive", kind == "the words", kind)
+
+
+def own_paste():
+    for wait in (0.3, 0.5, 0.8):
+        name = f"own-{wait}"; open_doc(name); old = f"old clipboard {name}"; took = words_come(talk()); time.sleep(wait); shortcut(KEY_V); time.sleep(2.5); text = textedit_text() or ""
+        check(f"own Cmd+V {wait} s after the words: the person gets what they had copied, once", took is not None and text.count(old) == 1 and words(text).count("fellow") == 1 and board() == old, f"{text!r}, clipboard {board()!r}")
+
+
+def two_in_a_row():
+    open_doc("two"); old = "old clipboard two"; first = words_come(talk()); second = words_come(talk(), 2); time.sleep(2); text = textedit_text() or ""
+    check("two dictations directly after each other: both arrive, nothing else", first and second and old not in text and words(text).count("fellow") == 2, repr(text)); check("two dictations: the old clipboard is back", board() == old, repr(board()))
+
+
+def quit_at_once():
+    open_doc("quit"); old = "old clipboard quit"; took = words_come(talk()); quit_app(); time.sleep(0.5); check("quitting right after the words: the old clipboard is back", took is not None and board() == old and not pid_of("Rekounts"), f"clipboard {board()!r}, letter {textedit_text()!r}"); fresh("again")
+
+
+def how_late_is_textedit():
+    how_late("idle Mac: when does TextEdit read the clipboard?", 20)
+
+
+def busy_mac(times=20):
+    """All processors at work. First how late TextEdit reads the clipboard, then real dictations."""
+    load.extend(subprocess.Popen(["/bin/sh", "-c", "while :; do :; done"]) for _ in range(os.cpu_count())); time.sleep(3); sh("uptime"); kinds = []
+    try:
+        how_late(f"busy Mac, {len(load)} endless loops on {os.cpu_count()} processors: when does TextEdit read the clipboard?", 30)
+        for n in range(times):
+            if time.time() > END: say("time is up after", n); break
+            open_doc(f"busy-{n + 1}"); kinds.append(speak(f"busy-{n + 1}", 2.2, limit=60))
+        shot("busy"); check(f"busy Mac, {len(kinds)} dictations: the words arrive every time", kinds and all(k == "the words" for k in kinds), {k: kinds.count(k) for k in set(kinds)})
+    finally: [p.kill() for p in load]
+
+
+# --- quiet -----------------------------------------------------------------------------------------
+def reaction(at, pressed):
+    """How long after the key press did Rekounts notice it, by its own log?"""
+    m = re.search(r"^(\S+ \S+),(\d+) DEBUG \S+ combo: down", log_from(at), re.M)
+    return None if not m else round(time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")) + int(m.group(2)) / 1000 - pressed, 2)
+
+
+def one_after(name, what):
+    at, pressed = log_size(), time.time(); kind = speak(name); say(f"Rekounts noticed the keys {reaction(at, pressed)} s after the press"); check(what, kind == "the words", kind); shot(name)
+
+
+def nap_and_lock():
+    fresh("nap"); pid = pid_of("Rekounts"); open_doc("nap-lock"); look_at(pid, "nap-before"); press_the_lock_keys(); time.sleep(0.05); key(CMD, False, F_CTRL); time.sleep(0.03); key(CTRL, False, 0); time.sleep(1); say("locked:", locked()); watch(pid, 70, "locked", 10); look_at(pid, "nap-locked")
+    lost.LOCKS = check("App Nap on: the Mac can be unlocked again", locked() and unlock())
+    if lost.LOCKS: say("the same process:", pid_of("Rekounts") == pid, "|", cpu(pid)); one_after("nap-lock", "App Nap on: the dictation right after unlocking arrives")
+
+
+def nap_and_idle():
+    quit_app(); set_config(show_pill=False); fresh("idle"); pid = pid_of("Rekounts"); open_doc("nap-idle"); time.sleep(65); say("after a minute of doing nothing:", cpu(pid)); sh(f"sudo taskinfo {pid} 2>/dev/null | grep -i -E 'suppression|darwin BG|latency qos|role:'"); one_after("nap-idle", "App Nap on, no pill, a minute of nothing: the dictation arrives")
+    quit_app(); set_config(show_pill=True)
+
+
+def lock_screen():
+    """Nothing may be recorded or kept from the lock screen."""
+    if not lost.LOCKS: return
+    fresh("lock-screen"); before, at = entries(), log_size(); press_the_lock_keys(); time.sleep(0.05); key(CMD, False, F_CTRL); time.sleep(0.03); key(CTRL, False, 0); time.sleep(4); say("locked:", locked())
+    n = log_size(); hotkey_down(); time.sleep(0.5); subprocess.run(["afplay", "-t", "4", str(CLIP)]); hotkey_up(); time.sleep(14); held_there = "HOLD_PENDING" in log_from(n); shot("lock-screen"); unlock(); new = entries()[len(before):]
+    check("the hotkey does not record on the lock screen", not held_there and not new, f"recorded: {held_there}, History {new}")
+    before = entries(); p = subprocess.Popen(["afplay", str(CLIP)]); time.sleep(0.5); press_the_lock_keys(); time.sleep(1.2); key(CMD, False, F_CTRL); time.sleep(0.03); key(CTRL, False, 0); p.wait(); time.sleep(8); unlock(); new = entries()[len(before):]
+    check("talking while locking: nothing is kept", not new, f"History {new}"); say("the letter:", repr(textedit_text()))
+
+
+def quits(times=8):
+    """Quit 0.5 to 4 seconds after the start, while the speech engine still warms up. 0 = normal, -11 = crash."""
+    quit_app(); codes = []
+    for n in range(times):
+        if time.time() > END: break
+        at = log_size(); p = subprocess.Popen([f"{APP}/Contents/MacOS/Rekounts"], env={**os.environ, "REKOUNTS_LOG_LEVEL": "DEBUG"}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); t = time.time()
+        while time.time() - t < 60 and "Rekounts started" not in log_from(at): time.sleep(0.1)
+        time.sleep(0.5 + 0.5 * n); a = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(p.pid); a and a.terminate(); q = time.time()
+        try: codes.append(p.wait(25))
+        except subprocess.TimeoutExpired: codes.append("still there after 25 s"); p.kill()
+        say(f"try {n + 1}: ended with {codes[-1]} after {time.time() - q:.1f} s")
+    check("quitting right after the start never crashes", codes and all(c == 0 for c in codes), codes)
+
+
+if __name__ == "__main__":
+    steps = {"paste": (machine, microphone, prepare, ready, late_program, own_paste, two_in_a_row, quit_at_once, how_late_is_textedit, busy_mac), "quiet": (prepare, nap_on, nap_and_lock, nap_and_idle, lock_screen, quits)}[PART]
+    for s in steps:
+        if time.time() < END: step(s)
+        else: results.append((False, f"{s.__name__} not reached in time", ""))
+    (OUT / "gestures.log").write_text("\n".join(x for x in LOG.read_text("utf-8", "replace").splitlines() if "gesture" in x or "combo" in x or "hotkey" in x)); finish()

@@ -11,16 +11,16 @@ def open_doc(name):
     pb = AppKit.NSPasteboard.generalPasteboard(); pb.clearContents(); pb.setString_forType_(f"old clipboard {name}", "public.utf8-plain-text")
 
 
-def speak(name, secs=3.0, late=None):
-    """One short dictation. What arrives: the words, the old clipboard, or nothing? late = the text program reacts so many seconds after the paste."""
-    program, n = pid_of("TextEdit"), len(watcher()); hotkey_down(); time.sleep(0.5); subprocess.run(["afplay", "-t", str(secs), str(CLIP)]); time.sleep(0.2); hotkey_up(); t, sent, text = time.time(), None, ""
-    if late is not None: os.kill(program, signal.SIGSTOP)
-    while time.time() - t < 90 and sent is None: sent = next((x for x in watcher()[n:] if "key down key=9 " in x), None); time.sleep(0.02)
+def speak(name, secs=3.0, late=None, limit=90):
+    """One short dictation. What arrives: the words, the old clipboard, or nothing? late = Cmd+V reaches the text program so many seconds later."""
+    helper = None if late is None else subprocess.Popen([sys.executable, "late_paste.py", str(late), str(pid_of("Rekounts"))], stdout=subprocess.PIPE, text=True); helper and helper.stdout.readline()
+    n = len(watcher()); hotkey_down(); time.sleep(0.5); subprocess.run(["afplay", "-t", str(secs), str(CLIP)]); time.sleep(0.2); hotkey_up(); t, sent, text = time.time(), None, ""
+    if helper: note = helper.stdout.readline().strip()
+    while not helper and time.time() - t < limit and sent is None: sent = next((x for x in watcher()[n:] if "key down key=9 " in x), None); time.sleep(0.02)
     pasted = time.time() - t
-    if late is not None: time.sleep(late); os.kill(program, signal.SIGCONT)
-    while time.time() - t < pasted + 8 and not text: text = textedit_text() or ""; time.sleep(0.1)
-    time.sleep(0.4); kind = "the words" if "fellow" in words(text) else "THE OLD CLIPBOARD" if "old clipboard" in text else "nothing" if not text else "something else"
-    say(f"{name}: pasted {pasted:.1f} s after release | arrived: {kind} | {text!r} | clipboard back: {sh(['pbpaste'], show=False)[1]!r} | History: {(entries() or [None])[-1]}"); return kind
+    while time.time() - t < pasted + 6 and not text: text = textedit_text() or ""; time.sleep(0.05)
+    time.sleep(0.4); text = textedit_text() or ""; kind = "the words" if "fellow" in words(text) else "THE OLD CLIPBOARD" if "old clipboard" in text else "nothing" if not text else "something else"
+    say(f"{name}: Cmd+V {pasted:.1f} s after release{' (' + note + ')' if helper else ''} | arrived: {kind} | {text!r} | clipboard back: {sh(['pbpaste'], show=False)[1]!r}"); return kind
 
 
 def controlled():

@@ -5,13 +5,14 @@ import AppKit, Quartz, objc
 ASKED = []
 
 
-class Promise(AppKit.NSObject):
+class Promise(AppKit.NSObject, protocols=[objc.protocolNamed("NSPasteboardItemDataProvider")]):
     def pasteboard_item_provideDataForType_(self, board, item, kind):
         ASKED.append(time.perf_counter()); item.setString_forType_("x ", kind)
 
 
 board, promise, took = AppKit.NSPasteboard.generalPasteboard(), Promise.alloc().init(), []
 for n in range(int(sys.argv[1])):
+    if n == 3 and not any(took): break          # the promise does not work here, do not waste time
     ASKED.clear(); item = AppKit.NSPasteboardItem.alloc().init(); item.setDataProvider_forTypes_(promise, ["public.utf8-plain-text"]); board.clearContents(); board.writeObjects_([item])
     for down in (True, False):
         e = Quartz.CGEventCreateKeyboardEvent(None, 9, down); Quartz.CGEventSetFlags(e, Quartz.kCGEventFlagMaskCommand); Quartz.CGEventPost(Quartz.kCGHIDEventTap, e)
