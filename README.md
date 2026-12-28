@@ -13,9 +13,9 @@ to make, and it's free — not a trial, not a "Pro" tier waiting for you later.
 **[Download for Windows](https://github.com/rekreatedigital/rekounts/releases/latest)**
 · [rekounts.com](https://rekounts.com)
 
-**New: [0.4.4 performance preview for Windows and Mac](https://rekounts.com/preview.html)**
-prepares longer dictations while you speak, using the same local model. Read the
-[release notes](https://rekounts.com/preview.html#changes) before trying it.
+**New in 0.5.0:** Nano, an optional speech model for English that mishears less
+and is several times faster, far fewer typos, and dictations that no longer get
+lost. [See what's new](https://rekounts.com/whats-new.html).
 
 > Windows 10/11 has the stable download. Mac support targets Apple Silicon
 > and Intel on macOS 13+, but remains experimental pending hands-on testing.

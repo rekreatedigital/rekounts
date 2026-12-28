@@ -14,7 +14,7 @@ One run produces everything a release needs, in `dist\`:
 
 | | |
 | --- | --- |
-| `Rekounts\Rekounts.exe` | the app (~380 MB — it bundles Python, Qt and the speech engine) |
+| `Rekounts\Rekounts.exe` | the app (~360 MB — it bundles Python, Qt and the speech engine) |
 | `Rekounts-<version>-win64.zip` | the portable download |
 | `Rekounts-Setup-<version>.exe` | the installer |
 
@@ -72,7 +72,7 @@ model you are adding; `--dry-run` does everything except upload.
 ## Development
 
 ```bat
-.venv\Scripts\python -m pytest        :: 1,300+ unit tests
+.venv\Scripts\python -m pytest        :: 1,700+ unit tests
 ```
 
 CI installs `requirements-test.txt` for Windows (Python 3.11 and 3.12), Linux

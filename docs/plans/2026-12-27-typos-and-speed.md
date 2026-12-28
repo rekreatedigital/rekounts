@@ -1,9 +1,8 @@
 # Fewer typos, no more waiting: what was wrong, what changed, what is left
 
 *Written 2026-12-27 by the conductor session, with GPT Astra 6.3 reviewing the
-code. The last check before release followed on 2026-12-28. Everything under
-"What changed" is built and tested on three branches. Nothing has been released,
-and no model file has been uploaded.*
+code. The last check before release followed on 2026-12-28, and everything under
+"What changed" was released the same day as version 0.5.0.*
 
 ## The short version
 
@@ -152,15 +151,7 @@ dictionary of 2,000 entries takes about 2.6 seconds to draw.
 
 ## What is left, in order
 
-1. Merge PR #16 (Mac) and PR #17 (0.4.4), then `fix/typos-freeze-mic`, then
-   `feat/faster-accurate-engine`, then `fix/before-release`.
-2. **Before a release that contains Nano:** publish its files with
-   `python scripts/publish_models.py cohere-nano`. Until the release
-   `models-nano-v1` exists, choosing Nano falls back to the installed model.
-3. Update the libraries with `pip install -r requirements.txt`, build, and
-   release for Windows, including the fixed-name copies `Rekounts-Setup.exe` and
-   `Rekounts-windows.zip` that the website button links to.
-4. On a real Mac: install, permissions, one long dictation, the same with Nano,
+1. On a real Mac: install, permissions, one long dictation, the same with Nano,
    and a microphone that is plugged in after the app has started. Looking for a
    late microphone again is switched off on macOS until that has been tried.
-5. After a week of real use, decide whether Nano becomes the default for English.
+2. After a week of real use, decide whether Nano becomes the default for English.
