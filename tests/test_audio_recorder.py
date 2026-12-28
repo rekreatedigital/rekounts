@@ -218,7 +218,7 @@ class FrozenDevices(FakeSd):
         if self.open_failures:
             self.open_failures -= 1
             raise OSError("Error opening InputStream")
-        if not any(d["max_input_channels"] for d in self._devices):
+        if kw["device"] is None and not self.windows[0]:
             raise OSError("Error querying device -1")
         return super().InputStream(**kw)
 
@@ -231,7 +231,7 @@ def frozen(monkeypatch):
     monkeypatch.setattr(device_utils, "_open_streams", 0)
     monkeypatch.setattr(device_utils, "_next_rescan", 0)
     monkeypatch.setattr(device_utils, "_needs_init", False)
-    monkeypatch.setattr(device_utils, "_listed", None)
+    monkeypatch.setattr(device_utils, "_listed", sd.windows)
     monkeypatch.setattr(device_utils, "_windows_inputs", lambda: sd.windows)
     return sd
 
@@ -354,10 +354,17 @@ def plug_in_headset(sd):
     sd.windows = (("Headset", "Default Mic", "USB Mic"), 0)
 
 
+def unplug_everything(sd):
+    # PortAudio goes on listing the empty socket of the sound chip.
+    sd._devices = sd.connected = [
+        {"name": "Mic in at front panel", "max_input_channels": 2}, DEVICES[2]]
+    sd.windows = device_utils._listed = (), 0xFFFFFFFF
+
+
 def test_first_microphone_plugged_in_after_the_start_is_found(frozen):
     # The app started before the headset was there and failed with "Error
     # querying device -1" on every dictation until it was started again.
-    frozen._devices, frozen.windows = [], ((), 0xFFFFFFFF)
+    unplug_everything(frozen)
     rec = AudioRecorder(device=None)
     plug_in_headset(frozen)
     rec.start()
@@ -396,6 +403,28 @@ def test_a_change_moves_the_preroll_stream_too(frozen, preroll):
     assert device_utils._open_streams == 0
 
 
+def test_a_chosen_microphone_keeps_its_preroll_when_another_one_comes(frozen):
+    rec = AudioRecorder(device="USB Mic", preroll_seconds=0.5)
+    rec.arm()
+    frozen.streams[0].feed(6400)
+    plug_in_headset(frozen)
+    rec.start()
+    frozen.streams[-1].feed(1600)
+    assert len(rec.stop()) == 8000 and len(frozen.streams) == 1
+    rec.close()
+
+
+def test_a_chosen_microphone_that_was_missing_is_found_with_preroll_on(frozen):
+    rec = AudioRecorder(device="Headset", preroll_seconds=0.5)
+    rec.arm()
+    assert rec.fell_back_to_default
+    plug_in_headset(frozen)
+    rec.start()
+    assert not rec.fell_back_to_default and frozen.streams[-1].device == len(DEVICES)
+    rec.stop()
+    rec.close()
+
+
 def test_a_change_waits_while_another_stream_is_open(frozen):
     other = AudioRecorder()
     other.start()
@@ -410,9 +439,7 @@ def test_a_change_waits_while_another_stream_is_open(frozen):
     assert frozen.scans == 1
 
 
-def test_a_failed_look_is_repeated_and_not_taken_for_seen(frozen, monkeypatch):
-    clock = SimpleNamespace(now=0)
-    monkeypatch.setattr(device_utils, "time", SimpleNamespace(monotonic=lambda: clock.now))
+def test_a_failed_look_is_repeated_and_not_taken_for_seen(frozen):
     rec = AudioRecorder()
     plug_in_headset(frozen)
     terminate = frozen._terminate
@@ -423,7 +450,7 @@ def test_a_failed_look_is_repeated_and_not_taken_for_seen(frozen, monkeypatch):
     rec.start()
     rec.stop()
     assert frozen.query_devices() == DEVICES
-    frozen._terminate, clock.now = terminate, 10
+    frozen._terminate = terminate
     rec.start()
     rec.stop()
     assert frozen.query_devices() == HEADSET
@@ -447,34 +474,46 @@ def test_a_microphone_in_use_elsewhere_still_reports_its_own_error(frozen):
     assert frozen.scans == 1 and device_utils._open_streams == 0
 
 
-@pytest.mark.parametrize("platform", ["win32", "darwin"])
-def test_no_microphone_at_all_is_said_in_plain_words(frozen, platform):
-    device_utils.sys.platform = platform
-    frozen._devices = frozen.connected = DEVICES[2:]      # only loudspeakers
-    frozen.windows = ((), 0xFFFFFFFF)
+def test_no_microphone_at_all_is_said_in_plain_words(frozen):
+    unplug_everything(frozen)
     rec = AudioRecorder()
     for _ in range(2):
         with pytest.raises(RuntimeError, match="No microphone found. Connect one"):
             rec.start()
         rec.stop()
+    plug_in_headset(frozen)           # and trying again at once works
+    rec.start()
+    assert frozen.streams[-1].started
+    rec.stop()
 
 
-@pytest.mark.parametrize("windows,scans", [
-    (("Mic", "Headset"), 1), (("Mic",), 0),
-])
-def test_a_microphone_that_came_while_the_app_was_starting(frozen, windows, scans):
-    # PortAudio read its table when the module was imported, a moment earlier.
-    frozen.query_hostapis = lambda: [{"name": "Windows WASAPI"}, {"name": "MME"}]
-    frozen._devices = [
-        {"name": "Mic", "max_input_channels": 1, "hostapi": 0},
-        {"name": "Microsoft Sound Mapper - Input", "max_input_channels": 2, "hostapi": 1},
-        {"name": "Mic", "max_input_channels": 1, "hostapi": 1},
-        {"name": "Speakers", "max_input_channels": 0, "hostapi": 1},
-    ]
-    frozen.windows = (windows, 0)
+def test_the_microphone_test_in_settings_says_it_too(frozen, monkeypatch):
+    from rekounts.ui.settings_page import SettingsPage
+    monkeypatch.setitem(sys.modules, "sounddevice", frozen)
+    unplug_everything(frozen)
+    said = []
+    SettingsPage._run_test(
+        SimpleNamespace(test_done=SimpleNamespace(emit=said.append)), None)
+    assert said == ["Microphone error: " + device_utils.NO_MICROPHONE]
+
+
+def test_no_microphone_on_other_systems(frozen, monkeypatch):
+    device_utils.sys.platform = "darwin"
+    monkeypatch.setattr(device_utils, "_windows_inputs", lambda: None)
+    frozen._devices, frozen.windows = DEVICES[2:], ((), 0)
+    rec = AudioRecorder()
+    with pytest.raises(RuntimeError, match="No microphone found. Connect one"):
+        rec.start()
+    assert frozen.scans == 0
+
+
+def test_a_change_while_the_app_was_starting_is_noticed(frozen):
+    # PortAudio read its table on import. Until the recorder exists, a first
+    # start downloads the speech model, which takes minutes.
+    plug_in_headset(frozen)
     AudioRecorder()
     AudioRecorder()
-    assert frozen.scans == scans
+    assert frozen.scans == 1 and frozen.query_devices() == HEADSET
 
 
 def test_the_microphone_list_in_settings_is_current(frozen, monkeypatch):

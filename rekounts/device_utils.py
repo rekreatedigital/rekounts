@@ -50,7 +50,6 @@ audio_lock = threading.Lock()
 _open_streams = 0
 _next_rescan = 0.0
 _needs_init = False
-_listed = None      # what _windows_inputs() said when PortAudio last read its table
 
 
 def ensure_initialized(sd):
@@ -95,25 +94,15 @@ def _windows_inputs():
         return None
 
 
+# What Windows listed when PortAudio last read its table. PortAudio does that when
+# sounddevice is imported, which audio_recorder does right before this module.
+_listed = _windows_inputs()
+
+
 def inputs_changed():
     """Whether microphones came, went or changed roles since PortAudio looked."""
     now = _windows_inputs()
-    return now is not None and _listed is not None and now != _listed
-
-
-def _has_as_many_inputs(sd, names):
-    """Whether PortAudio's table holds this many Windows recording devices.
-
-    PortAudio puts one more entry, "whatever is the default", before them. True
-    if it cannot be told: then there is no reason to look again.
-    """
-    try:
-        apis = [i for i, api in enumerate(sd.query_hostapis()) if api["name"] == "MME"]
-        found = sum(d["hostapi"] in apis and d["max_input_channels"] > 0
-                    for d in sd.query_devices())
-    except Exception:
-        return True
-    return max(0, found - 1) == len(names)
+    return now is not None and now != _listed
 
 
 def ensure_current(sd):
@@ -123,25 +112,33 @@ def ensure_current(sd):
     headset is plugged in, kept recording from the old default microphone, or
     from none at all. Caller holds audio_lock.
     """
-    global _listed
     ensure_initialized(sd)
-    now = _windows_inputs()
-    if now is None or now == _listed:
-        return
-    if _listed is None and _has_as_many_inputs(sd, now[0]):
-        _listed = now
-        return
-    rescan_if_idle(sd)              # if that is not possible now, the next call will
+    if inputs_changed():
+        rescan_if_idle(sd, changed=True)    # not possible now? then at the next call
+
+
+NO_MICROPHONE = "No microphone found. Connect one, then try again."
 
 
 def has_input(sd):
+    """Whether there is a microphone at all. Windows is asked first: PortAudio
+    also lists empty microphone sockets."""
+    listed = _windows_inputs()
+    if listed is not None:
+        return bool(listed[0])
     return any(d.get("max_input_channels", 0) > 0 for d in sd.query_devices())
 
 
-def rescan_if_idle(sd):
-    """Refresh a frozen Windows device table. Caller holds audio_lock."""
+def rescan_if_idle(sd, changed=False):
+    """Refresh a frozen Windows device table. Caller holds audio_lock.
+
+    At most every 10 seconds, unless Windows' own list has ``changed``: somebody
+    who has just plugged in a headset tries again at once.
+    """
     global _next_rescan, _needs_init, _listed
-    if sys.platform != "win32" or _open_streams or time.monotonic() < _next_rescan:
+    if sys.platform != "win32" or _open_streams:
+        return False
+    if not changed and time.monotonic() < _next_rescan:
         return False
     # Check both private APIs before taking a working backend down.
     if not all(callable(getattr(sd, fn, None)) for fn in ("_terminate", "_initialize")):

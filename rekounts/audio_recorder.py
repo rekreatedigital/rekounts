@@ -5,8 +5,8 @@ import numpy as np
 import sounddevice as sd
 
 from rekounts.device_utils import (
-    audio_lock, close_input_stream, ensure_current, has_input, inputs_changed,
-    open_input_stream, rescan_if_idle, resolve_input_device,
+    NO_MICROPHONE, audio_lock, close_input_stream, ensure_current, has_input,
+    inputs_changed, open_input_stream, rescan_if_idle, resolve_input_device,
 )
 
 SAMPLE_RATE = 16000  # faster-whisper expects 16 kHz mono
@@ -141,7 +141,7 @@ class AudioRecorder:
             elif has_input(sd):
                 raise
         if not has_input(sd):
-            raise RuntimeError("No microphone found. Connect one, then try again.")
+            raise RuntimeError(NO_MICROPHONE)
         self._open_stream(idx)
 
     def _drop_preroll(self):
@@ -202,9 +202,11 @@ class AudioRecorder:
     # --- recording ---------------------------------------------------------
     def start(self) -> None:
         with audio_lock:
-            if self._stream is not None and inputs_changed():
-                # The pre-roll stream still uses the old list of microphones, and
-                # the list cannot be read again while any stream is open.
+            if (self._stream is not None and inputs_changed()
+                    and (self._resolve_name() is None or self.fell_back_to_default)):
+                # The pre-roll stream still uses the old default microphone, and
+                # the list cannot be read again while any stream is open. One
+                # that was chosen by name stays, with what it has buffered.
                 self._close_stream()
             idx = self._resolve_device(rescan=True)
             if self.preroll_seconds > 0:

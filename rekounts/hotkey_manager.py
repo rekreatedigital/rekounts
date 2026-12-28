@@ -419,14 +419,15 @@ class _Combo:
         self._required = [_key_tokens(k) for k in keys]
         self._required_vks = [_pollable_vks(req) for req in self._required]
         self._pressed = set()          # indices into _required
-        self._read_up = set()          # of those, the ones the last poll read as up
+        self._read_up = set()          # of those, the ones a poll since then read as up
+        self._held_vks = {}            # index -> also the codes its last press came with
         self._active = False
         self._on_down = on_down
         self._on_up = on_up
-        # press/release run on the dispatch worker; reconcile()/active run on the
-        # watchdog thread. The lock keeps _pressed/_active consistent between
-        # them. Callbacks fire OUTSIDE the lock so a slow on_down (mic open) can
-        # never block the watchdog's poll.
+        # press/release and the two repairs run on the dispatch worker, the
+        # watchdog reads the properties from its own thread. The lock keeps
+        # _pressed/_active consistent between them. Callbacks fire OUTSIDE the
+        # lock so a slow on_down (mic open) can never block the watchdog's poll.
         self._lock = threading.RLock()
 
     @property
@@ -446,6 +447,10 @@ class _Combo:
                 return
             self._pressed |= hit
             self._read_up -= hit
+            codes = _pollable_vks(_key_tokens(key, raw))
+            for i in hit:
+                # "/" has no code of its own, and "1" may be on the number pad.
+                self._held_vks[i] = self._required_vks[i] | codes
             fire = not self._active and len(self._pressed) >= len(self._required)
             if fire:
                 self._active = True
@@ -471,10 +476,15 @@ class _Combo:
     def all_required_down(self, key_state) -> bool:
         """True iff every required key has at least one of its virtual-key codes
         physically down, per ``key_state(vk) -> bool`` (OS ground truth)."""
-        for vks in self._required_vks:
-            if not any(key_state(vk) for vk in vks):
+        for i, vks in enumerate(self._required_vks):
+            if not any(key_state(vk) for vk in self._held_vks.get(i, vks)):
                 return False
         return True
+
+    @property
+    def half_pressed(self) -> bool:
+        with self._lock:
+            return bool(self._pressed) and not self._active
 
     def forget_released(self, key_state) -> bool:
         """Drop a key we believe is held although the OS says it is up.
@@ -486,15 +496,14 @@ class _Combo:
 
         A key has to read up at two polls after its last press. One is not
         enough: the hook hears of a press a moment before the OS counts the key
-        as down, and dropping it then would lose a real hotkey. Returns True if
-        something was dropped. Runs on the watchdog thread.
+        as down, and dropping it then would lose a real hotkey. A key without
+        any code to poll is left alone. Returns True if something was dropped.
         """
         with self._lock:
             if self._active:
-                self._read_up.clear()
                 return False          # reconcile() looks after the full combo
-            up = {i for i in self._pressed
-                  if not any(key_state(vk) for vk in self._required_vks[i])}
+            up = {i for i in self._pressed if self._held_vks[i]
+                  and not any(key_state(vk) for vk in self._held_vks[i])}
             lost = up & self._read_up
             self._read_up = up - lost
             self._pressed -= lost
@@ -509,7 +518,7 @@ class _Combo:
         combo believing it is still held, so a push-to-talk recording never ends
         and the next press is swallowed as idempotent. If we think the combo is
         held but the OS says the keys are up, fire the up edge to unwedge it.
-        Returns True if it healed. Runs on the watchdog thread.
+        Returns True if it healed.
         """
         with self._lock:
             if not self._active:
@@ -816,10 +825,31 @@ class HotkeyManager:
                 combo_active=lambda: self._combo.active,
                 event_count=lambda: self._hook_events,
                 rebuild=self.restart_listener,
-                reconcile=lambda: self._combo.reconcile(self._key_state),
-                forget=lambda: self._combo.forget_released(self._key_state),
+                reconcile=self._in_order(self._combo.reconcile),
+                forget=self._in_order(self._combo.forget_released),
+                half_pressed=lambda: self._combo.half_pressed,
                 clock=self._clock)
             self._watchdog.start()
+
+    def _in_order(self, repair):
+        """Have a repair wait its turn behind what the hook has already reported.
+
+        The worker can be busy for a second (a Bluetooth microphone opens
+        slowly). Until it has caught up, a release or a press that is only
+        waiting looks lost: comparing with the keyboard right then ended double
+        taps that were real. One of each kind waits at most.
+        """
+        waiting = threading.Event()
+
+        def run():
+            waiting.clear()
+            repair(self._key_state)
+
+        def ask():
+            if not waiting.is_set():
+                waiting.set()
+                self._dispatcher.submit(run)
+        return ask
 
     def listener_alive(self) -> bool:
         """Whether the pynput listener thread is still running. A callback that
@@ -904,9 +934,9 @@ class HotkeyWatchdog:
         so a wedged recording can end. The sustain distinguishes a lost key-up
         from a release merely QUEUED behind a slow handler (which the worker
         clears within a tick), so the heal never steals a real release.
-      * only PART of the combo counts as held, but that key is physically up
-                                                                 -> its key-up
-        was lost -> drop it (``forget``), or the next plain Ctrl is the hotkey.
+      * only PART of the combo counts as held                    -> check it: a
+        key that is physically up lost its key-up -> drop it (``forget``), or the
+        next plain Ctrl is the whole hotkey.
       * listener thread no longer alive                          -> a callback
         raised -> rebuild.
       * combo keys read DOWN but the hook delivered no events at all for
@@ -927,13 +957,15 @@ class HotkeyWatchdog:
 
     def __init__(self, *, is_alive, combo_down, combo_active, rebuild, reconcile,
                  clock=None, interval=0.15, miss_ticks=2, heal_ticks=2,
-                 rebuild_cooldown=2.0, event_count=None, forget=None):
+                 rebuild_cooldown=2.0, event_count=None, forget=None,
+                 half_pressed=None):
         self._is_alive = is_alive
         self._combo_down = combo_down        # () -> bool  (OS: all combo keys down)
         self._combo_active = combo_active    # () -> bool  (our tracker active)
         self._rebuild = rebuild              # () -> None
-        self._reconcile = reconcile          # () -> bool  (heal stuck-active)
-        self._forget = forget or (lambda: False)  # () -> bool  (drop stale keys)
+        self._reconcile = reconcile          # () -> None  (heal stuck-active)
+        self._forget = forget                # () -> None  (drop stale keys)
+        self._half_pressed = half_pressed or (lambda: False)  # () -> bool
         self._clock = clock or time.monotonic
         self._interval = interval
         self._miss_ticks = miss_ticks
@@ -1001,7 +1033,8 @@ class HotkeyWatchdog:
                 self._safe(self._reconcile, "combo reconcile")
         else:
             self._up_run = 0
-        self._safe(self._forget, "stale key check")
+        if self._safe(self._half_pressed, "half-pressed read", default=False):
+            self._safe(self._forget, "stale key check")
 
         if not down:
             # Keys are up: a fresh down starts a new detection episode.
