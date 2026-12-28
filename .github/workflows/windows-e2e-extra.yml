@@ -5,7 +5,7 @@ on:
 permissions:
   contents: write      # only to download a release that is still a draft
 concurrency:
-  group: windows-e2e-extra
+  group: windows-e2e-extra-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   dictate:
@@ -13,8 +13,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {part: late, os: windows-2025}
-          - {part: late-named, os: windows-2025}
+          - {part: nowhere, os: windows-2025}
+          - {part: lost-key, os: windows-2025}
+          - {part: lost-key, os: windows-2022}
     name: ${{ matrix.part }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20

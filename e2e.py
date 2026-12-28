@@ -77,7 +77,7 @@ class INPUT(ctypes.Structure): _fields_ = [("type", w.DWORD), ("u", IU)]
 u.SendInput.argtypes = [w.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
 
 # Scan codes, as a keyboard sends them. Above 0xFF: an "extended" key.
-SCAN = {"ctrl": 0x1D, "win": 0x15B, "v": 0x2F, "a": 0x1E, "end": 0x14F, "del": 0x153, "esc": 0x01, "d": 0x20}
+SCAN = {"ctrl": 0x1D, "win": 0x15B, "v": 0x2F, "a": 0x1E, "end": 0x14F, "del": 0x153, "esc": 0x01, "d": 0x20, "c": 0x2E}
 
 
 def key(name, down=True):
@@ -507,7 +507,7 @@ def new_computer(sound=True):
     if sound: step(microphone)
     setup = FILES / "Rekounts-Setup.exe"; want = dict(reversed(x.split()) for x in (FILES / "SHA256SUMS.txt").read_text().splitlines())[setup.name]; have = hashlib.sha256(setup.read_bytes()).hexdigest()
     check("this is the installer of the release", have == want, have[:16])
-    if PART != "administrator":
+    if PART not in ("administrator", "nowhere"):
         person = Person(); microphone_is("Allow")
     DATA = home() / "AppData/Roaming/Rekounts"; LOG = DATA / "logs/rekounts.log"
     shutil.copy(setup, SHARED); t = time.time(); code = begin(f'"{SHARED / setup.name}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART', 300)
@@ -541,7 +541,7 @@ def user():
 def habits():
     """What people do besides one tidy dictation."""
     app = new_computer(); app.start("standard model"); notepad, window = in_use(Notepad, Window)
-    step(change_window, app, notepad, window); step(nowhere, app)
+    step(change_window, app, notepad, window)
     step(dictation, "after that, as usual", app, notepad, "physics", PHYSICS, "09171234567")
     step(dictation, "hands-free, ended with a click on the tick", app, notepad, "jfk", JFK, "09171234567", talk=end_with_button); step(cancel, app, notepad)
     step(dictation, "a phone number is dictated", app, window, "number", NUMBER, "5"); step(start_menu, app, notepad); step(start_again, app)
@@ -586,12 +586,56 @@ def change_window(app, first, second):
     for x in app.log(start_log).splitlines(): say("   log: " + x[:330])
 
 
-def nowhere(app):
-    """No text field at all: the desktop is in front."""
-    say("----- no text field: the desktop is in front"); watch.target = None; copy("before"); had = clipboard(); chord("win", "d"); time.sleep(1.5); say(f"in front: {in_front()}"); rows, start_log = len(history()), LOG.stat().st_size
-    t = hold("jfk"); wait("the end of it", lambda: "dictation timing" in app.log(start_log), 45); time.sleep(2); shot("no text field"); new = history()[rows:]
+def nowhere():
+    """No text field at all: the desktop is in front. The desktop of this computer belongs to an administrator, so Rekounts runs as one here too."""
+    app = new_computer(); app.start("as administrator"); notepad, = in_use(Notepad)
+    say("----- no text field: the desktop is in front"); copy("before"); had = clipboard(); chord("win", "d"); time.sleep(1.5); f = in_front(); say(f"in front: {f}"); rows, start_log = len(history()), LOG.stat().st_size
+    check("set-up: the desktop is in front", f and f[1] in ("Progman", "WorkerW"), f); t = hold("jfk", picture="no text field 1 talking"); wait("the end of it", lambda: "dictation timing" in app.log(start_log), 45); shot("no text field 2 after"); time.sleep(2); new = history()[rows:]
     check("no text field: the words are kept in History", len(new) == 1 and like(new[0][0], JFK) >= .9 and new[0][1] == 0, new); check("no text field: the clipboard is as before", clipboard() == had); check("no text field: the app says so and keeps running", "No text field was focused" in app.log(start_log) and app.running())
     for x in app.log(start_log).splitlines(): say("   log: " + x[:330])
+    step(dictation, "after that, as usual", app, notepad, "physics", PHYSICS, "09171234567")
+
+
+for name, result, *args in (("CreateDesktopW", w.HANDLE, w.LPCWSTR, w.LPCWSTR, w.LPVOID, w.DWORD, w.DWORD, w.LPVOID), ("OpenInputDesktop", w.HANDLE, w.DWORD, w.BOOL, w.DWORD), ("SetThreadDesktop", w.BOOL, w.HANDLE), ("SwitchDesktop", w.BOOL, w.HANDLE)):
+    f = getattr(u, name); f.restype, f.argtypes = result, args
+
+
+def on_another_desktop(action):
+    """Windows shows its lock screen (Win+L) and its administrator question on a desktop of their own.
+    What happens on the keyboard there is not seen by programs on the normal desktop. The same here, with a desktop of ours."""
+    problem = []
+    def work():
+        try:
+            normal = u.OpenInputDesktop(0, False, 0x10000000); other = u.CreateDesktopW("e2e", None, None, 0, 0x10000000, None)
+            if not (normal and other and u.SetThreadDesktop(other) and u.SwitchDesktop(other)): raise ctypes.WinError(ctypes.get_last_error())
+            try: time.sleep(.6); action(); time.sleep(.4)
+            finally: u.SwitchDesktop(normal)
+        except Exception as e: problem.append(e)
+    t = threading.Thread(target=work); t.start(); t.join(); time.sleep(.8)
+    if problem: raise problem[0]
+
+
+def held(name): return bool(u.GetAsyncKeyState({"win": 0x5B, "ctrl": 0x11}[name]) & 0x8000)
+
+
+def lost_key():
+    """The Windows key goes down here and up on the lock screen. Afterwards somebody uses ordinary Ctrl shortcuts, while people talk in the room."""
+    app = new_computer(); app.start("standard model"); notepad, = in_use(Notepad); watch.target = notepad
+    def shortcuts(name, before):
+        """Ctrl+A, Ctrl+C, five seconds of talk nearby, Ctrl+End. Nobody touches the hotkey."""
+        say(f"----- {name}"); notepad.clear(); copy("before"); notepad.focus(); time.sleep(1); before(); notepad.focus(end=False); say(f"   Windows says: Win held {held('win')}, Ctrl held {held('ctrl')}")
+        rows, start_log = len(history()), LOG.stat().st_size; chord("ctrl", "a"); time.sleep(.1); chord("ctrl", "c"); play("second"); time.sleep(3); shot(f"{name} 1 during"); time.sleep(max(0, length("second") - 2.4)); chord("ctrl", "end"); time.sleep(8); shot(f"{name} 2 after")
+        log = app.log(start_log); new = history()[rows:]
+        ok = check(f"{name}: ordinary Ctrl shortcuts do not start a recording", "Processing audio" not in log and not new and not notepad.text(), f"written into Notepad: {notepad.text()!r}, new in History: {new}")
+        for x in log.splitlines(): say("   log: " + x[:330])
+        return ok
+    def lock(): key("win"); time.sleep(.15); on_another_desktop(lambda: key("win", False))
+    step(shortcuts, "nothing special before", lambda: None)
+    step(shortcuts, "Win released on the lock screen", lock)
+    step(shortcuts, "right after that once more", lambda: None)
+    def tap_win(): chord("win"); time.sleep(1.5); chord("esc"); time.sleep(.5)
+    step(shortcuts, "after the Windows key was tapped", tap_win)
+    step(dictation, "after that, as usual", app, notepad, "physics", PHYSICS, "09171234567")
 
 
 CABLE = "CABLE Output (VB-Audio Virtual Cable)"
@@ -641,7 +685,7 @@ def administrator_part():
     step(dictation, "Notepad", app, notepad, "jfk", JFK, "09171234567"); step(dictation, "web page", app, edge, "physics", PHYSICS, "Old text: keep me! Ñandú 50%")
 
 
-def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part}[PART]()
+def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part, "nowhere": nowhere, "lost-key": lost_key}[PART]()
 
 
 try: main()
