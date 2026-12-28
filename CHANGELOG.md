@@ -7,6 +7,43 @@ The version string lives in one place — `rekounts/__init__.py` — and
 everything else (`pyproject.toml`, the `.exe` file properties) reads it from
 there.
 
+## [Unreleased]
+
+### Typos that Rekounts made by itself
+
+Not every typo was a mishearing. The cleanup step that runs after the speech
+model was breaking things the model had written correctly: replayed over 367
+real dictations, it had put a mistake of its own into 70 of them. With this
+version it puts one into none.
+
+- **Numbers, times and addresses stay in one piece.** `6.3` came out as `6. 3`,
+  `3:30` as `3: 30`, `1,500` as `1, 500`, `example.com` as `example. Com` and
+  `a.m.` as `a. M.`. A space is now only added where it cannot be part of the
+  word.
+- **"..." stays "..."** instead of turning into `. . .`.
+- **An "um" takes its commas with it.** "I was, uh, starting" used to become
+  "I was, starting".
+- **Repetition you meant is kept**: a number read out digit by digit ("five five
+  five"), and doubles that are grammar ("had had", "I think that that works").
+- **No false full stop before a name** in a long dictation prepared while you
+  talk ("send this to. Maria").
+- A very long dictation full of short sentences no longer spends seconds in the
+  cleanup step.
+
+### Freezes, microphones and the hotkey
+
+- Fixed a freeze: pressing the hotkey in the same instant a recording ended some
+  other way (the pill, the time limit) could lock the app up until a restart.
+- **A microphone that appears after Rekounts has started is found again.**
+  Windows hands every program a list of microphones that never updates, so a
+  headset or virtual mic that woke up late was silently replaced by the default
+  one for the whole session. Rekounts now looks again when your microphone is
+  missing, and tells you when it has to use another one and when yours is back.
+- Cancelling a dictation also drops the sound buffered by "Catch the first
+  word", so it cannot turn up at the start of the next one.
+- The hotkey's self-repair no longer restarts it hundreds of times a day over a
+  key that Windows wrongly reports as held down.
+
 ## [0.4.4 preview] — 2026-11-17
 
 [Downloads and release notes](https://rekounts.com/preview.html#changes) ·

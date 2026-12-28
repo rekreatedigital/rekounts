@@ -1,4 +1,5 @@
 """Exercise the real worker/controller seam without a microphone or model."""
+import logging
 import threading
 from types import SimpleNamespace
 
@@ -128,3 +129,42 @@ def test_short_tap_cancels_preparation_without_recognition(setup):
     s.controller.stop_recording()
     assert not s.trans.calls
     assert not s.inserted and not s.results and not s.errors
+
+
+def test_timing_separates_stop_snapshot_join_and_tail_decode(setup, monkeypatch, caplog):
+    ctrl = setup.controller
+    pending = []
+    ctrl.run_async = pending.append
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr("rekounts.controller.time", SimpleNamespace(perf_counter=lambda: clock.now))
+    worker = SimpleNamespace(transcriber=setup.trans, completed_samples=4 * RATE,
+                             start=lambda: None, stop=lambda: None, cancel=lambda: None)
+
+    def join():
+        if worker.completed_samples < 16 * RATE:
+            clock.now += 0.25
+            worker.completed_samples = 16 * RATE
+
+    def finish(audio):
+        join()
+        clock.now += 0.5
+        return "Private words."
+
+    worker.join, worker.finish = join, finish
+    monkeypatch.setattr("rekounts.controller.BackgroundTranscription", lambda *a: worker)
+    caplog.set_level(logging.INFO, logger="rekounts.controller")
+    assert ctrl.start_recording()
+    ctrl.stop_recording()
+    # The worker can make progress before the queued processing job even runs.
+    worker.completed_samples = 8 * RATE
+    pending.pop()()
+    timings = ctrl.last_timings
+    assert timings["prepared_audio_s"] == 16
+    assert list(timings)[-2:] == ["prepared_at_stop_s", "join_wait_s"]
+    assert timings["prepared_at_stop_s"] == 4
+    assert timings["join_wait_s"] == 0.25
+    assert timings["transcribe_after_stop_s"] == 0.75
+    assert all(isinstance(v, (float, int)) for v in timings.values())
+    assert caplog.messages[-1] == "dictation timing " + " ".join(
+        f"{k}={v:.3f}" for k, v in timings.items())
+    assert "Private words" not in caplog.text

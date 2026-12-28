@@ -109,6 +109,8 @@ class AppController:
         self.sm = StateMachine()
         self._last_state = self.sm.state.value
         self._lifecycle_lock = threading.RLock()
+        self._cancelling = False
+        self._missing_mic = None
         self._background = None
         self.last_timings = {}
 
@@ -244,13 +246,12 @@ class AppController:
         from) or when the microphone failed. The hotkey gesture uses this to
         avoid latching itself around a recording that never began.
         """
-        if not self.sm.to_recording():
+        if self._cancelling or not self.sm.to_recording():
             return False
         self._sync_state()
         try:
-            if getattr(self.recorder, "fell_back_to_default", False):
-                self.on_notice("Saved microphone not found — using system default.")
             self.recorder.start()
+            self._notify_mic_change()
             self._background = None
             # Older/custom recorder and transcriber adapters retain the whole-
             # clip path. The production pair provides this optional protocol.
@@ -281,32 +282,50 @@ class AppController:
             self._sync_state()
             return False
 
+    def _notify_mic_change(self):
+        # start() re-resolves the name and may recover a late virtual mic.
+        name = getattr(self.recorder, "device_name", None)
+        if getattr(self.recorder, "fell_back_to_default", False):
+            name = name or "Saved microphone"
+            if name != self._missing_mic:
+                self.on_notice(f"{name} isn't available - using your default microphone.")
+            self._missing_mic = name
+        else:
+            if name and name == self._missing_mic:
+                self.on_notice(f"{name} is available again - using it for dictation.")
+            self._missing_mic = None
+
     def stop_recording(self):
         with self._lifecycle_lock:
-            self._stop_recording()
-
-    def _stop_recording(self):
-        if self.sm.state.name != "RECORDING":
-            return
-        if not self.sm.to_processing():
-            return
-        if self._background is not None:
-            self._background.stop()
-        self._cancel_autostop()
-        self._sync_state()
-        # We have left RECORDING — resync the hotkey gesture before the (possibly
-        # long) processing work, so a hotkey stop and an overlay/auto stop leave
-        # the gesture in the same clean state.
+            if not self.sm.to_processing():
+                return
+            prepared_at_stop_s = 0.0
+            if self._background is not None:
+                # An in-flight decode can finish before _process even starts.
+                prepared_at_stop_s = self._background.completed_samples / 16000
+                self._background.stop()
+            self._cancel_autostop()
+            self._sync_state()
+        # A gesture holds its lock across the controller call to serialize edges.
+        # Never take it back under the lifecycle lock. PROCESSING keeps a new
+        # recording from starting before its predecessor's latch is cleared.
         self._notify_recording_ended()
         self.on_overlay_hide()
         if self.run_async:
-            self.run_async(self._process)
+            self.run_async(lambda: self._process(prepared_at_stop_s))
         else:
-            self._process()
+            self._process(prepared_at_stop_s)
 
     def cancel_recording(self):
         with self._lifecycle_lock:
+            if not self.is_recording():
+                return
             self._cancel_recording()
+        try:
+            self._notify_recording_ended()
+        finally:
+            with self._lifecycle_lock:
+                self._cancelling = False
 
     def _cancel_recording(self):
         """Abort an in-progress recording: stop the mic, discard prepared text
@@ -317,20 +336,21 @@ class AppController:
         background worker checks cancellation between decoder segments, but a
         PROCESSING-state cancel would also need a visible affordance on the pill.
         """
-        if self.sm.state.name != "RECORDING":
-            return
         self._cancel_autostop()
         if self._background is not None:
             self._background.cancel()
             self._background = None
         try:
-            self.recorder.stop()   # discard whatever was captured
+            discard = getattr(self.recorder, "cancel", None) or self.recorder.stop
+            discard()
         except Exception as e:
-            log.warning("cancel: recorder.stop() failed: %s", e)
+            log.warning("cancel: discarding audio failed: %s", e)
         self.on_overlay_hide()
+        # Cancel goes straight to IDLE. Refuse starts until external_stop has
+        # run, or this old notification could unlatch a brand-new recording.
+        self._cancelling = True
         self.sm.to_idle()
         self._sync_state()
-        self._notify_recording_ended()
 
     def toggle(self):
         if self.sm.state.name == "IDLE":
@@ -340,7 +360,7 @@ class AppController:
         # PROCESSING: ignore
 
     # --- heavy pipeline (runs off UI thread in production) ------------------
-    def _process(self):
+    def _process(self, prepared_at_stop_s):
         started = time.perf_counter()
         background, self._background = self._background, None
         try:
@@ -349,15 +369,21 @@ class AppController:
             if duration_s < self.min_seconds:
                 return
             decoding = time.perf_counter()
-            prepared_s = 0.0
-            if background is not None and background.transcriber is self.transcriber:
+            prepared_s = join_wait_s = 0.0
+            reuse = background is not None and background.transcriber is self.transcriber
+            if background is not None:
+                if not reuse:
+                    # A model reload won mid-recording. Use it consistently.
+                    background.cancel()
+                # finish() also joins (idempotently) before decoding the tail.
+                # Drain here so the wait excludes that final decode.
+                joining = time.perf_counter()
+                background.join()
+                join_wait_s = time.perf_counter() - joining
+            if reuse:
                 raw = background.finish(audio)
                 prepared_s = background.completed_samples / 16000
             else:
-                if background is not None:
-                    # A model reload won mid-recording. Use it consistently.
-                    background.cancel()
-                    background.join()
                 raw = self.transcriber.transcribe(normalize_gain(audio))
             decoded = time.perf_counter()
             self._finish_final(raw, duration_s)
@@ -367,17 +393,20 @@ class AppController:
                 "transcribe_after_stop_s": decoded - decoding,
                 "finish_s": finished - decoded,
                 "total_after_stop_s": finished - started,
+                "prepared_at_stop_s": prepared_at_stop_s, "join_wait_s": join_wait_s,
             }
             log.info("dictation timing audio_s=%.3f prepared_audio_s=%.3f "
-                     "transcribe_after_stop_s=%.3f finish_s=%.3f total_after_stop_s=%.3f",
+                     "transcribe_after_stop_s=%.3f finish_s=%.3f total_after_stop_s=%.3f "
+                     "prepared_at_stop_s=%.3f join_wait_s=%.3f",
                      *self.last_timings.values())
         except Exception as e:
             self.on_error(f"Transcription failed: {e}")
         finally:
             if background is not None:
                 background.cancel()
-            self.sm.to_idle()
-            self._sync_state()
+            with self._lifecycle_lock:
+                self.sm.to_idle()
+                self._sync_state()
 
     def _finish_final(self, raw, duration_s):
         # Suppress Whisper's phantom phrases on silence/noise. TWO gates, and

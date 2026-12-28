@@ -20,6 +20,7 @@ from tests.test_audio_recorder import DEVICES, FakeSd
 def fake_sd(monkeypatch):
     sd = FakeSd(DEVICES)
     monkeypatch.setattr(ar, "sd", sd)
+    monkeypatch.setattr("rekounts.device_utils._open_streams", 0)
     return sd
 
 

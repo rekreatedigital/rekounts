@@ -36,8 +36,72 @@ DirectSound wins over MME only because MME truncates the names.
 """
 
 import logging
+import sys
+import threading
+import time
 
 log = logging.getLogger(__name__)
+
+# PortAudio's table and stream handles are process-wide. Hold this lock from
+# lookup through open (indices can change on refresh), and through close. The
+# count protects live streams without blocking dictation for a 2s Settings test.
+audio_lock = threading.Lock()
+_open_streams = 0
+_next_rescan = 0.0
+_needs_init = False
+
+
+def ensure_initialized(sd):
+    global _needs_init
+    if _needs_init:
+        sd._initialize()
+        _needs_init = False
+
+
+def rescan_if_idle(sd):
+    """Refresh a frozen Windows device table. Caller holds audio_lock."""
+    global _next_rescan, _needs_init
+    if sys.platform != "win32" or _open_streams or time.monotonic() < _next_rescan:
+        return False
+    # Check both private APIs before taking a working backend down.
+    if not all(callable(getattr(sd, fn, None)) for fn in ("_terminate", "_initialize")):
+        return False
+    _next_rescan = time.monotonic() + 10
+    try:
+        sd._terminate()
+        _needs_init = True
+        ensure_initialized(sd)
+    except Exception as error:
+        log.warning("Microphone refresh failed (%s)", type(error).__name__)
+        if not _needs_init:
+            return False
+        # Give the backend another chance now. If this also fails, the next
+        # lookup retries initialization independently of the rescan cooldown.
+        ensure_initialized(sd)
+    return True
+
+
+def open_input_stream(sd, **kwargs):
+    """Open and start under the caller's audio_lock."""
+    global _open_streams
+    stream = sd.InputStream(**kwargs)
+    _open_streams += 1
+    try:
+        stream.start()
+    except Exception:
+        close_input_stream(stream)
+        raise
+    return stream
+
+
+def close_input_stream(stream):
+    """Release under audio_lock. Never assume a failed close was safe."""
+    global _open_streams
+    try:
+        stream.stop()
+    finally:
+        stream.close()
+        _open_streams -= 1
 
 # RMS thresholds for the Test-mic button.
 _SILENT_BELOW = 0.005
@@ -134,10 +198,12 @@ def _query(devices, hostapis):
         return devices, hostapis
     try:
         import sounddevice as sd
-        if devices is None:
-            devices = [dict(d) for d in sd.query_devices()]
-        if hostapis is None:
-            hostapis = [dict(h) for h in sd.query_hostapis()]
+        with audio_lock:
+            ensure_initialized(sd)
+            if devices is None:
+                devices = [dict(d) for d in sd.query_devices()]
+            if hostapis is None:
+                hostapis = [dict(h) for h in sd.query_hostapis()]
     except Exception as e:                                  # pragma: no cover
         log.warning("could not query audio devices: %s", e)
         return (devices or []), (hostapis or [])

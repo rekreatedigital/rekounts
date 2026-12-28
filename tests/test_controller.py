@@ -60,6 +60,14 @@ def test_full_cycle_inserts_cleaned_text():
     assert ctrl.sm.state == DictationState.IDLE
 
 
+def test_whole_clip_has_no_prepared_audio_or_join_delay():
+    ctrl, *_ = make()
+    ctrl.start_recording()
+    ctrl.stop_recording()
+    assert ctrl.last_timings["prepared_at_stop_s"] == 0
+    assert ctrl.last_timings["join_wait_s"] == 0
+
+
 def test_too_short_audio_skips_transcription():
     ctrl, rec, trans, inserted = make(audio_len=1600, raw_text="hello")  # 0.1s
     ctrl.start_recording()
@@ -95,6 +103,31 @@ def test_overlapping_start_ignored():
     ctrl.start_recording()
     ctrl.start_recording()   # second one ignored
     assert ctrl.sm.state == DictationState.RECORDING
+
+
+def test_mic_notices_follow_this_start_once_per_missing_episode():
+    ctrl, rec, *_ = make()
+    rec.device_name = "NVIDIA Broadcast"
+    rec.fell_back_to_default = False
+    for missing, count in [(True, 1), (True, 1), (False, 2), (False, 2), (True, 3)]:
+        rec.start = lambda: setattr(rec, "fell_back_to_default", missing)
+        assert ctrl.start_recording()
+        assert len(ctrl._notices) == count
+        assert rec.device_name in ctrl._notices[-1]
+        assert ("default" in ctrl._notices[-1].lower()) == missing
+        ctrl.cancel_recording()
+
+
+def test_changing_mics_does_not_announce_a_recovery():
+    ctrl, rec, *_ = make()
+    rec.device_name = "Missing"
+    rec.fell_back_to_default = True
+    ctrl.start_recording()
+    ctrl.cancel_recording()
+    rec.device_name = "USB Mic"
+    rec.start = lambda: setattr(rec, "fell_back_to_default", False)
+    ctrl.start_recording()
+    assert len(ctrl._notices) == 1
 
 
 # --- on_recording_ended: resync the hotkey gesture on every non-gesture stop

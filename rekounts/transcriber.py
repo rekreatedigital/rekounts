@@ -341,14 +341,28 @@ def strip_phantom_tail(segments):
 # new-sentence signal.
 _ALWAYS_CAPITALIZED = {"i", "i'm", "i'll", "i've", "i'd"}
 
+# A sentence hardly ever ends on one of these, so a capital after one is a name,
+# not a new sentence: ["send this to", "Maria in Manila"]. Preparing a dictation
+# in pieces makes more of these seams, and each one could become a false full
+# stop. Words that often do end one ("try this", "as soon as I can") are absent.
+_CANNOT_END_A_SENTENCE = frozenset("""
+    a an the my your our their its every
+    to of for with from by at on in into onto about between through during
+    without within against toward towards via per
+    and or but nor because if although while whereas unless until than as
+    is are was were am be been being
+    mr mrs ms dr called named very
+""".split())
+
 
 def _needs_period(prev: str, nxt: str) -> bool:
     """True when a period is missing between two adjacent segment texts.
 
     Fires only when the left side ends unpunctuated AND the right side starts
-    with a capital (Whisper's own new-sentence signal). Two exceptions keep it
-    from over-firing: a right side starting with "I" proves nothing, and a
-    right side that restarts the left side's last words ("...and at the" |
+    with a capital (Whisper's own new-sentence signal). Three exceptions keep it
+    from over-firing: a right side starting with "I" proves nothing; a left side
+    ending on a word no sentence ends with ("send this to") is still going; and
+    a right side that restarts the left side's last words ("...and at the" |
     "At the same time") is a stutter - the cleaner's repeat collapse handles
     that, and a period at the seam would hide it from the collapse."""
     if prev[-1] in ".!?,;:…\"')]":
@@ -357,6 +371,8 @@ def _needs_period(prev: str, nxt: str) -> bool:
     if not first[0].isupper():
         return False
     if first.strip(".,!?;:").lower() in _ALWAYS_CAPITALIZED:
+        return False
+    if prev.split()[-1].lower() in _CANNOT_END_A_SENTENCE:
         return False
     pw = [w.strip(".,!?;:").lower() for w in prev.split()[-3:]]
     nw = [w.strip(".,!?;:").lower() for w in nxt.split()[:3]]

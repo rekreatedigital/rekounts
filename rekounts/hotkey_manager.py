@@ -739,6 +739,7 @@ class HotkeyManager:
             self._key_state, self._key_state_trusted = _key_state_poll()
         self._want_watchdog = watchdog
         self._watchdog = None
+        self._hook_events = 0
 
     def _on_press(self, key):
         # Do the ABSOLUTE minimum on the hook thread: snapshot the listener,
@@ -750,6 +751,7 @@ class HotkeyManager:
             listener = self._listener        # atomic snapshot; stop() nulls it
             if listener is None:
                 return
+            self._hook_events += 1
             ck = listener.canonical(key)
             now = self._clock()
             self._dispatcher.submit(lambda: self._combo.press(ck, key, now))
@@ -761,6 +763,7 @@ class HotkeyManager:
             listener = self._listener
             if listener is None:
                 return
+            self._hook_events += 1
             ck = listener.canonical(key)
             now = self._clock()
             self._dispatcher.submit(lambda: self._combo.release(ck, key, now))
@@ -783,6 +786,7 @@ class HotkeyManager:
                 is_alive=self.listener_alive,
                 combo_down=lambda: self._combo.all_required_down(self._key_state),
                 combo_active=lambda: self._combo.active,
+                event_count=lambda: self._hook_events,
                 rebuild=self.restart_listener,
                 reconcile=lambda: self._combo.reconcile(self._key_state),
                 clock=self._clock)
@@ -873,7 +877,7 @@ class HotkeyWatchdog:
         clears within a tick), so the heal never steals a real release.
       * listener thread no longer alive                          -> a callback
         raised -> rebuild.
-      * combo keys physically DOWN but the tracker never went active, for
+      * combo keys read DOWN but the hook delivered no events at all for
         ``miss_ticks`` consecutive polls                         -> the hook
         delivered nothing for a real press -> presume it dead -> rebuild.
 
@@ -891,7 +895,7 @@ class HotkeyWatchdog:
 
     def __init__(self, *, is_alive, combo_down, combo_active, rebuild, reconcile,
                  clock=None, interval=0.15, miss_ticks=2, heal_ticks=2,
-                 rebuild_cooldown=2.0):
+                 rebuild_cooldown=2.0, event_count=None):
         self._is_alive = is_alive
         self._combo_down = combo_down        # () -> bool  (OS: all combo keys down)
         self._combo_active = combo_active    # () -> bool  (our tracker active)
@@ -902,6 +906,10 @@ class HotkeyWatchdog:
         self._miss_ticks = miss_ticks
         self._heal_ticks = heal_ticks
         self._rebuild_cooldown = rebuild_cooldown
+        self._cooldown = rebuild_cooldown
+        self._event_count = event_count or (lambda: 0)
+        self._last_count = 0
+        self._saw_event = False
         self._miss_run = 0
         self._up_run = 0
         self._rebuilt_this_press = False
@@ -932,11 +940,23 @@ class HotkeyWatchdog:
             return default
 
     def tick(self):
+        before_poll = self._event_count()
         # One OS poll per tick, shared by the heal and rebuild checks. These
         # internal reads don't raise; the defaults are pure belt-and-braces.
         alive = self._safe(self._is_alive, "listener liveness", default=True)
         down = self._safe(self._combo_down, "combo-down poll", default=False)
         active = self._safe(self._combo_active, "combo-active read", default=False)
+
+        # A stuck Win bit can make an ordinary Ctrl hold look like a lost
+        # combo. Any hook event since the last up poll proves liveness for
+        # this entire hold, even if the dispatcher hasn't processed it yet.
+        # On an up poll leave events racing the poll for the next tick.
+        count = self._event_count() if down else before_poll
+        if count != self._last_count:
+            self._last_count = count
+            self._saw_event = True
+            self._last_rebuild = None
+            self._cooldown = self._rebuild_cooldown
 
         # (a) Self-heal a stuck-active combo (a lost key-up), but only once the
         # keys have read UP for a sustained run. reconcile() re-checks under the
@@ -953,6 +973,7 @@ class HotkeyWatchdog:
             # Keys are up: a fresh down starts a new detection episode.
             self._miss_run = 0
             self._rebuilt_this_press = False
+            self._saw_event = False
             if not alive:
                 self._do_rebuild("listener thread not alive")
             return
@@ -961,7 +982,7 @@ class HotkeyWatchdog:
         if not alive:
             self._do_rebuild("listener thread not alive")
             return
-        if active:
+        if active or self._saw_event:
             self._miss_run = 0   # the hook saw the press — all healthy
             return
         # Down, thread alive, but our tracker never went active: the hook
@@ -972,9 +993,10 @@ class HotkeyWatchdog:
 
     def _do_rebuild(self, reason):
         now = self._clock()
-        if (self._last_rebuild is not None
-                and (now - self._last_rebuild) < self._rebuild_cooldown):
-            return
+        if self._last_rebuild is not None:
+            if now - self._last_rebuild < self._cooldown:
+                return
+            self._cooldown = min(60.0, self._cooldown * 2)
         log.warning("hotkey watchdog: rebuilding the listener (%s)", reason)
         self._last_rebuild = now
         self._rebuilt_this_press = True   # once per key-down episode

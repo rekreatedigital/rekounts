@@ -86,8 +86,8 @@ def test_sentence_initial_filler_takes_its_comma_along():
     assert _full().clean("Um, hello there.") == "Hello there."
 
 
-def test_comma_wrapped_filler_leaves_a_single_comma():
-    assert _full().clean("I think, um, we should go.") == "I think, we should go."
+def test_comma_wrapped_filler_takes_its_commas_along():
+    assert _full().clean("I think, um, we should go.") == "I think we should go."
 
 
 def test_filler_with_ellipsis_disappears_entirely():
