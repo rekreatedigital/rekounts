@@ -23,7 +23,8 @@ def second_program(path):
     def busy(event):
         try: time.sleep(float(Path(path + ".late").read_text()))
         except (OSError, ValueError): pass
-    field.bind("<<Paste>>", busy); look(); root.mainloop()
+    menu = tk.Menu(root, tearoff=0); menu.add_command(label="Paste", underline=0, command=lambda: field.event_generate("<<Paste>>"))
+    field.bind("<<Paste>>", busy); field.bind("<ButtonRelease-3>", lambda event: menu.tk_popup(event.x_root, event.y_root)); look(); root.mainloop()
 
 
 if sys.argv[1:2] == ["--window"]: second_program(sys.argv[2]); sys.exit()
@@ -81,7 +82,7 @@ class INPUT(ctypes.Structure): _fields_ = [("type", w.DWORD), ("u", IU)]
 u.SendInput.argtypes = [w.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
 
 # Scan codes, as a keyboard sends them. Above 0xFF: an "extended" key.
-SCAN = {"ctrl": 0x1D, "win": 0x15B, "v": 0x2F, "a": 0x1E, "end": 0x14F, "del": 0x153, "esc": 0x01, "d": 0x20, "c": 0x2E}
+SCAN = {"ctrl": 0x1D, "win": 0x15B, "v": 0x2F, "a": 0x1E, "end": 0x14F, "del": 0x153, "esc": 0x01, "d": 0x20, "c": 0x2E, "p": 0x19}
 
 
 def key(name, down=True):
@@ -740,6 +741,7 @@ def carry_on():
 
 
 OLD = "09171234567"                                  # what the person had copied before
+BACK_AFTER = .2 if os.environ.get("RELEASE") in ("v0.5.0", "v0.5.1", "v0.5.2") else 1.0       # the app puts that back so many seconds after it has pasted, if nobody touches a key
 
 
 def words_ready():
@@ -753,6 +755,12 @@ def let_go(): key("win", False); key("ctrl", False); return time.time()
 def own_paste(gap):
     """The person presses Ctrl+V: V comes `gap` seconds after Ctrl."""
     key("ctrl"); time.sleep(gap); key("v"); time.sleep(.03); key("v", False); time.sleep(.03); key("ctrl", False)
+
+
+def right_click(x, y):
+    u.SetCursorPos(int(x), int(y)); time.sleep(.05)
+    for flag in (8, 16):
+        i = INPUT(type=0); i.u.mi = MI(0, 0, 0, flag, 0, 0); u.SendInput(1, ctypes.byref(i), ctypes.sizeof(i)); time.sleep(.06)
 
 
 def begin_case(name, target, *more):
@@ -816,6 +824,9 @@ def own_pastes():
     for after, gap in ((.3, .06), (.5, .03), (.8, .1)):
         name = f"Ctrl+V {after} s after the words arrived"; had, rows, start, start_log = begin_case(name, notepad); hold("second"); at = arrived(notepad); time.sleep(max(0, at + after - time.time())); own_paste(gap)
         time.sleep(2.5); shot(name); tell(app, start_log); judge(name, notepad.text(), None, had, history()[rows:], (1,))
+    for after in (.05, .4):
+        name = f"right click {after} s after the words arrived, then Paste in the menu"; had, rows, start, start_log = begin_case(name, other); hold("second"); at = arrived(other); time.sleep(max(0, at + after - time.time())); right_click(*other.middle())
+        time.sleep(.35); shot(f"{name} 1 menu"); chord("p"); time.sleep(2.5); shot(name); tell(app, start_log); judge(name, other.text() or "", None, had, history()[rows:], (1,))
     for seconds, elsewhere, middle in ((.3, False, False), (.6, False, False), (.9, False, False), (.6, False, True), (.3, True, False), (.6, True, False), (.9, True, False)):
         name = f"clipboard busy for {seconds} s, Ctrl+V " + ("in the middle of it" if middle else "just as it gets free") + (" in another window" if elsewhere else ""); had, rows, start, start_log = begin_case(name, notepad, other)
         words_ready(); occupy(seconds); free = time.time() + seconds; up_at = let_go()
@@ -874,7 +885,7 @@ def quick():
     """The second text is ready within a second after the first. And: Quit right after a dictation."""
     step(numbers)
     app = new_computer(); nano(app); notepad, = in_use(Notepad)
-    for first, want1, second, want2, gap in (("second", SECOND, "jfk", JFK, .25), ("jfk", JFK, "second", SECOND, .15), ("physics", PHYSICS, "second", SECOND, .4)):
+    for first, want1, second, want2, gap in (("second", SECOND, "jfk", JFK, .05), ("jfk", JFK, "second", SECOND, .1), ("physics", PHYSICS, "second", SECOND, .15)):
         name, start = f"{first}, then {second} {gap} s later", time.time(); step(two_in_a_row, name, app, notepad, first, want1, second, want2, before=OLD, gap=gap); at = [t for t, _ in texts(start)]; say(f"   between the two texts: {at[1] - at[0]:.2f} s" if len(at) > 1 else "   not two texts"); time.sleep(1.5)
     for after in (0, .3, .6):
         name = f"Quit {after} s after the words arrived"
@@ -903,7 +914,7 @@ def shared_clipboard():
             time.sleep(wait_); occupy(*how)
         if how[0]: others.append(threading.Thread(target=work, daemon=True)); others[-1].start()
         hold("second")
-    def while_putting_back(*how): after_the_paste(.19, *how)                            # the app puts it back 0.2 s after it has pasted
+    def while_putting_back(*how): after_the_paste(BACK_AFTER - .01, *how)
     def at_once(*how): after_the_paste(.06, *how)
     plan = [("saves", while_saving, (x,)) for x in (0, .1, .3, .8, 3)] + [("puts it back", while_putting_back, (x,)) for x in (0, .1, .3, .8, 3)]
     plan += [("puts it back, and something new is copied just before", while_putting_back, (.3, NEW)), ("puts it back, and something new is copied while it waits", while_putting_back, (.4, NEW, .3))]
