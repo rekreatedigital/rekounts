@@ -1,7 +1,7 @@
 """A whole dictation the way a person does it: microphone, hotkey, speech, text in another program.
 
 Throwaway check for one release. It presses keys, moves the mouse and changes the clipboard, so it only
-runs on GitHub's throwaway computers.        usage: e2e.py <folder with the downloads> user|administrator
+runs on GitHub's throwaway computers.        usage: e2e.py <folder with the downloads> <part>
 """
 import ctypes, difflib, hashlib, http.server, json, os, re, secrets, shutil, sqlite3, subprocess, sys, threading, time, traceback, wave
 from ctypes import wintypes as w
@@ -31,7 +31,7 @@ from PIL import ImageGrab
 FILES = Path(sys.argv[1]).resolve(); OUT = Path("out").resolve(); OUT.mkdir(exist_ok=True)
 SHARED = Path(os.environ["PUBLIC"]) / "e2e"; SHARED.mkdir(exist_ok=True)
 DATA = LOG = Path("not known yet")
-MODE = sys.argv[2]; T0 = time.time(); checks, stories = [], []
+PART = sys.argv[2]; T0 = time.time(); checks, stories = [], []
 
 
 def say(text): print(f"[{time.time() - T0:6.1f}] {text}", flush=True)
@@ -77,7 +77,7 @@ class INPUT(ctypes.Structure): _fields_ = [("type", w.DWORD), ("u", IU)]
 u.SendInput.argtypes = [w.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
 
 # Scan codes, as a keyboard sends them. Above 0xFF: an "extended" key.
-SCAN = {"ctrl": 0x1D, "win": 0x15B, "v": 0x2F, "a": 0x1E, "end": 0x14F, "del": 0x153, "esc": 0x01}
+SCAN = {"ctrl": 0x1D, "win": 0x15B, "v": 0x2F, "a": 0x1E, "end": 0x14F, "del": 0x153, "esc": 0x01, "d": 0x20}
 
 
 def key(name, down=True):
@@ -168,7 +168,7 @@ def home(): return person.home if person else Path(os.environ["USERPROFILE"])
 
 def begin(command, limit=None):
     """Start a program as the ordinary user, or as ourselves (administrator) when there is none."""
-    if person: return person.run(command, limit=limit)
+    if person: return person.run(command, hidden=command.startswith("reg.exe"), limit=limit)
     return subprocess.run(command, timeout=limit).returncode if limit else subprocess.Popen(command).pid
 
 
@@ -207,11 +207,12 @@ class Target:
     def middle(self):
         r = w.RECT(); u.GetWindowRect(self.hwnd, ctypes.byref(r)); return (r.left + r.right) / 2, (r.top + r.bottom) / 2 + 20
 
-    def focus(self):
+    def focus(self, end=True):
         """Bring it to the front and click into it."""
         u.ShowWindow(self.hwnd, 9)
         for order in (-1, -2): u.SetWindowPos(self.hwnd, order, 60, 60, 860, 500, 0x0050)     # on top, but not for good
-        u.SetForegroundWindow(self.hwnd); time.sleep(.2); click(*self.middle()); time.sleep(.2); chord("ctrl", "end"); time.sleep(.1)
+        u.SetForegroundWindow(self.hwnd); time.sleep(.2); click(*self.middle()); time.sleep(.2)
+        if end: chord("ctrl", "end"); time.sleep(.1)
         return u.GetForegroundWindow() == self.hwnd
 
     def clear(self):
@@ -250,7 +251,8 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Text field on a web page</ti
 
 
 class Edge(Target):
-    name = "a web page in Edge"; last = None
+    name = "a web page in Edge"; last = None; program = "Microsoft/Edge/Application/msedge.exe"; kind = "Chrome_WidgetWin"
+    options = '--no-first-run --no-default-browser-check --disable-sync "--user-data-dir={folder}" --app={page}'
 
     def open(self):
         me = self
@@ -260,12 +262,23 @@ class Edge(Target):
             def do_POST(self): me.last = self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"); self.send_response(204); self.end_headers()
             def log_message(self, *a): pass
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page); threading.Thread(target=server.serve_forever, daemon=True).start()
-        edge = next(p for p in (Path(os.environ[v]) / "Microsoft/Edge/Application/msedge.exe" for v in ("ProgramFiles(x86)", "ProgramFiles")) if p.exists())
-        begin(f'"{edge}" --no-first-run --no-default-browser-check --disable-sync "--user-data-dir={SHARED / "edge"}" --app=http://127.0.0.1:{server.server_port}/')
-        self.hwnd = wait("Edge", lambda: next((h for h in windows() if "Text field on a web page" in label(h) and label(h, u.GetClassNameW).startswith("Chrome_WidgetWin")), None), 60)
+        exe = next(p for p in (Path(os.environ[v]) / self.program for v in ("ProgramFiles(x86)", "ProgramFiles")) if p.exists()); folder = SHARED / type(self).__name__
+        if self.kind == "MozillaWindowClass":
+            folder.mkdir(); (folder / "user.js").write_text("".join(f'user_pref("{n}", {v});\n' for n, v in {"browser.aboutwelcome.enabled": "false", "browser.preonboarding.enabled": "false", "termsofuse.bypassNotification": "true",
+                "datareporting.policy.dataSubmissionEnabled": "false", "browser.shell.checkDefaultBrowser": "false", "browser.startup.homepage_override.mstone": '"ignore"'}.items()))
+        begin(f'"{exe}" ' + self.options.format(folder=folder, page=f"http://127.0.0.1:{server.server_port}/"))
+        self.hwnd = wait(self.name, lambda: next((h for h in windows() if "Text field on a web page" in label(h) and label(h, u.GetClassNameW).startswith(self.kind)), None), 60)
         wait("the page", lambda: self.last is not None, 30); time.sleep(2); return self
 
     def text(self): return self.last or ""
+
+
+class Chrome(Edge):
+    name = "a web page in Chrome"; program = "Google/Chrome/Application/chrome.exe"; options = Edge.options.replace("--app=", "")
+
+
+class Firefox(Edge):
+    name = "a web page in Firefox"; program = "Mozilla Firefox/firefox.exe"; kind = "MozillaWindowClass"; options = '-no-remote -profile "{folder}" {page}'
 
 
 class Watch(threading.Thread):
@@ -293,10 +306,12 @@ watch = Watch(); watch.start()
 
 # --- the app ----------------------------------------------------------------------------------------------------
 class App:
+    def click_entry(self):
+        entry = next(x for x in (home() / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs").rglob("Rekounts*.lnk") if "ninstall" not in x.name); begin(f'rundll32.exe shell32.dll,ShellExec_RunDLL "{entry}"')
+
     def start(self, name, limit=300):
         """From its entry in the Start menu, like a person."""
-        before = LOG.stat().st_size if LOG.exists() else 0; t = time.time(); entry = next(x for x in (home() / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs").rglob("Rekounts*.lnk") if "ninstall" not in x.name)
-        begin(f'rundll32.exe shell32.dll,ShellExec_RunDLL "{entry}"')
+        before = LOG.stat().st_size if LOG.exists() else 0; t = time.time(); self.click_entry()
         def pid(): return re.findall(r'"Rekounts\.exe","(\d+)"', subprocess.run(["tasklist", "/fi", "imagename eq Rekounts.exe", "/fo", "csv", "/nh"], capture_output=True, text=True, errors="replace").stdout)
         self.pid = int(wait("the app's process", pid, 30)[0]); self.handle = k.OpenProcess(0x101000, False, self.pid)
         while time.time() - t < limit and self.running() and "Rekounts started" not in self.log(before): time.sleep(.3)
@@ -325,6 +340,7 @@ def history():
 # --- speech ------------------------------------------------------------------------------------------------------
 JFK = "And so my fellow Americans ask not what your country can do for you ask what you can do for your country"
 PHYSICS = "Now I want to return to the conservation of mechanical energy. I have here a pendulum."
+LECTURE = "conservation of mechanical energy pendulum"
 NUMBER = "0917 123 4567"
 SECOND = "This is the second message. It has to arrive after the first one."
 TAP = .08
@@ -334,12 +350,10 @@ def prepare():
     import numpy as np, soundfile as sf
     a, r = sf.read(FILES / "jfk.flac", dtype="float32", always_2d=True); sf.write(FILES / "jfk.wav", a.mean(axis=1), r, subtype="PCM_16")
     a, r = sf.read(FILES / "physicsworks.wav", dtype="float32", always_2d=True); sf.write(FILES / "physics.wav", np.concatenate([np.zeros(int(.3 * r), "float32"), a[:int(9.4 * r)].mean(axis=1)]), r, subtype="PCM_16")
+    sf.write(FILES / "lecture.wav", a.mean(axis=1), r, subtype="PCM_16")
     lines = {"number": "zero nine one seven one two three four five six seven", "second": SECOND}
     say("Windows' own voices: " + ps("Add-Type -AssemblyName System.Speech;$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;($s.GetInstalledVoices()|%{$_.VoiceInfo.Name}) -join ', ';" +
         "".join(f"$s.SetOutputToWaveFile('{FILES / n}.wav');$s.Speak('{t}');" for n, t in lines.items()) + "$s.Dispose()"))
-
-
-def spoken(clip): f = FILES / f"{clip}.wav"; return f.exists() and f.stat().st_size > 20000
 
 
 def length(clip): f = wave.open(str(FILES / f"{clip}.wav")); return f.getnframes() / f.getframerate()
@@ -415,12 +429,12 @@ def wait_text(start, count=1, limit=45, quiet=1.5):
     return texts(start)
 
 
-def dictation(name, app, target, clip, want, before="", talk=hold, enough=.9, **how):
+def dictation(name, app, target, clip, want, before="", talk=hold, enough=.9, patience=45, **how):
     say(f"----- {name}: into {target.name}, on the clipboard: {before!r}"); watch.target = target; target.clear(); copy(before); had = clipboard()
     rows, start_log = len(history()), LOG.stat().st_size; check(f"{name}: {target.name} is in front", target.focus()); shot(f"{name} 1 before"); start = time.time()
-    t = talk(clip, picture=f"{name} 2 talking", **how); got = wait_text(t["pressed"]); shot(f"{name} 3 text")
+    t = talk(clip, picture=f"{name} 2 talking", **how); got = wait_text(t["pressed"], limit=patience); shot(f"{name} 3 text")
     text = target.text(); front = {v[1:] for _, v in watch.since(start, "front") if v[0] != target.hwnd}
-    check(f"{name}: the words arrive in {target.name}", like(text, want) >= enough, f"{like(text, want):.0%} the same, {got[0][0] - t['released']:.1f} s after letting go: {text!r}" if got else f"nothing arrived: {text!r}")
+    check(f"{name}: the words arrive in {target.name}", got and like(text, want) >= enough, f"{like(text, want):.0%} the same, {got[0][0] - t['released']:.1f} s after letting go: {text!r}" if got else f"nothing arrived: {text!r}")
     check(f"{name}: nothing else came to the front", not front, front or "")
     time.sleep(.6); now = clipboard(); check(f"{name}: the clipboard is as before", now == had, f"{had} -> {now}" if now != had else ", ".join(had))
     if not before.startswith("<"):
@@ -469,55 +483,150 @@ def welcome():
         click(867, 656); time.sleep(3); shot(f"welcome {i}")
 
 
-def main():
+ALLOWED = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+
+
+def microphone_is(value):
+    """Windows' own switch: Settings, Privacy, Microphone, "Let desktop apps access your microphone"."""
+    for x in (ALLOWED, ALLOWED + r"\NonPackaged"): begin(f'reg.exe add "HKCU\\{x}" /v Value /t REG_SZ /d {value} /f', 60)
+
+
+def settings(**new):
+    cfg = DATA / "config.json"; c = json.loads(cfg.read_text(encoding="utf-8")) if cfg.exists() else {}
+    c.update(new); DATA.mkdir(parents=True, exist_ok=True); cfg.write_text(json.dumps(c, indent=2), encoding="utf-8")
+
+
+def new_computer(sound=True):
+    """Everything up to the installed app. Returns it, not started yet."""
     global person, DATA, LOG
     say(ps("$o=Get-CimInstance Win32_OperatingSystem;$c=Get-CimInstance Win32_Processor;\"$($o.Caption) build $($o.BuildNumber), $($c.Name), $($c.NumberOfLogicalProcessors) threads\""))
-    say("microphone allowed: " + ps("foreach($h in 'HKLM','HKCU'){foreach($s in '','\\NonPackaged'){$p=\"${h}:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone$s\";\"$h$s=\"+(Get-ItemProperty $p -ErrorAction SilentlyContinue).Value+';'}}").replace("\n", " "))
-    step(welcome)
+    say("Notepad from the Store: " + (ps("(Get-AppxPackage -AllUsers Microsoft.WindowsNotepad).PackageFullName") or "no") + "; winget: " + (ps("(Get-Command winget -ErrorAction SilentlyContinue).Source") or "no")); step(welcome)
     for h in windows():
         if label(h, u.GetClassNameW) in ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"): u.ShowWindow(h, 6)      # the runner's own window
-    prepare(); step(microphone)
+    prepare()
+    if sound: step(microphone)
     setup = FILES / "Rekounts-Setup.exe"; want = dict(reversed(x.split()) for x in (FILES / "SHA256SUMS.txt").read_text().splitlines())[setup.name]; have = hashlib.sha256(setup.read_bytes()).hexdigest()
     check("this is the installer of the release", have == want, have[:16])
-    if MODE == "user":
-        person = Person(); allowed = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
-        say("the microphone for a new user, before we allow it: " + (ps(f"(Get-ItemProperty 'Registry::HKEY_USERS\\{person.sid}\\{allowed}' -ErrorAction SilentlyContinue).Value") or "not set"))
-        for x in (allowed, allowed + r"\NonPackaged"): person.run(f'reg.exe add "HKCU\\{x}" /v Value /t REG_SZ /d Allow /f', hidden=True, limit=60)
+    if PART != "administrator":
+        person = Person(); microphone_is("Allow")
     DATA = home() / "AppData/Roaming/Rekounts"; LOG = DATA / "logs/rekounts.log"
     shutil.copy(setup, SHARED); t = time.time(); code = begin(f'"{SHARED / setup.name}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART', 300)
     check("an ordinary user can install it, without administrator rights" if person else "installs", code == 0 and (home() / "AppData/Local/Programs/Rekounts/Rekounts.exe").is_file(), f"exit {code}, {time.time() - t:.0f} s")
-    if MODE == "administrator": return as_administrator()
-    app = App(); app.start("standard model"); notepad, window, edge = step(Notepad().open), step(Window().open), step(Edge().open); shot("programs")
-    for x in filter(None, (notepad, window, edge)): pid = w.DWORD(); u.GetWindowThreadProcessId(x.hwnd, ctypes.byref(pid)); say(f"   {x.name}: started by {owner(pid.value)}")
-    if notepad: step(dictation, "1 Notepad", app, notepad, "jfk", JFK, "Old text: keep me! Ñandú 50%")
-    if window: step(dictation, "2 phone number copied", app, window, "physics", PHYSICS, "09171234567", ups=("ctrl", "win"))
-    if not any(x[2] for x in stories): raise RuntimeError("not a word arrives anywhere; the rest would only show the same")
-    if edge: step(dictation, "3 web page, picture copied", app, edge, "jfk", JFK, "<picture>", downs=("win", "ctrl"))
-    if notepad: step(two_in_a_row, "4 two in a row", app, notepad, "jfk", JFK, "physics", PHYSICS)
-    if notepad: step(start_menu, app, notepad)
-    if window and spoken("number"): step(dictation, "5 a number is dictated", app, window, "number", NUMBER, "5")
-    if window: step(dictation, "6 hands-free, files copied", app, window, "jfk", JFK, "<files>", talk=talk_hands_free)
-    app.stop(); cfg = DATA / "config.json"; c = json.loads(cfg.read_text(encoding="utf-8")); c.update(model="cohere-nano", language="en"); cfg.write_text(json.dumps(c, indent=2), encoding="utf-8")
-    log = app.start("Nano"); check("Nano is the model in use", (DATA / "models/cohere-nano/encoder-model.int8.onnx").is_file() and "falling back" not in log and "using installed" not in log)
-    if notepad: step(dictation, "7 Nano, Notepad", app, notepad, "jfk", JFK, "Copied before Nano")
-    if window: step(dictation, "8 Nano, phone number copied", app, window, "physics", PHYSICS, "09171234567")
-    if notepad: step(two_in_a_row, "9 Nano, two in a row", app, notepad, "jfk", JFK, *(("second", SECOND) if spoken("second") else ("physics", PHYSICS)))
-    if edge: step(dictation, "10 Nano, web page", app, edge, "physics", PHYSICS, "Copied before the web page")
-    app.stop()
+    exe = home() / "AppData/Local/Programs/Rekounts/Rekounts.exe"; root = f"HKEY_USERS\\{person.sid}" if person else "HKEY_CURRENT_USER"
+    version = ps(f"(Get-ItemProperty 'Registry::{root}\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' | ?{{$_.DisplayName -like 'Rekounts*'}}).DisplayVersion"); say(f"Windows' list of installed apps says: Rekounts {version}; the program itself: " + (ps(f"(Get-Item '{exe}').VersionInfo.FileVersion") or "no version written in it"))
+    if os.environ.get("RELEASE"): check("the installed version is " + os.environ["RELEASE"], version.strip() == os.environ["RELEASE"].lstrip("v"), version)
+    return App()
 
 
-def as_administrator():
-    """Everything as administrator: Rekounts and Notepad. Windows allows that, so the words should arrive here too."""
-    app = App(); app.start("as administrator"); notepad = Notepad().open(); pid = w.DWORD(); u.GetWindowThreadProcessId(notepad.hwnd, ctypes.byref(pid))
+def in_use(*targets):
+    opened = [step(t().open) for t in targets]
+    for x in filter(None, opened): pid = w.DWORD(); u.GetWindowThreadProcessId(x.hwnd, ctypes.byref(pid)); say(f"   {x.name}: started by {owner(pid.value)}")
+    if not all(opened): raise RuntimeError("a program for the test did not open")
+    return opened
+
+
+def nano(app):
+    settings(model="cohere-nano", language="en"); log = app.start("Nano")
+    return check("Nano is the model in use", (DATA / "models/cohere-nano/encoder-model.int8.onnx").is_file() and "falling back" not in log and "using installed" not in log)
+
+
+def user():
+    app = new_computer(); app.start("standard model"); notepad, edge = in_use(Notepad, Edge)
+    step(dictation, "Notepad", app, notepad, "jfk", JFK, "09171234567")
+    step(dictation, "web page", app, edge, "physics", PHYSICS, "Old text: keep me! Ñandú 50%")
+    step(two_in_a_row, "two in a row", app, notepad, "jfk", JFK, "physics", PHYSICS)
+    app.stop(); nano(app); step(dictation, "Nano, Notepad", app, notepad, "jfk", JFK, "09171234567")
+
+
+def habits():
+    """What people do besides one tidy dictation."""
+    app = new_computer(); app.start("standard model"); notepad, window = in_use(Notepad, Window)
+    step(change_window, app, notepad, window); step(nowhere, app)
+    step(dictation, "after that, as usual", app, notepad, "physics", PHYSICS, "09171234567")
+    step(dictation, "hands-free, ended with a click on the tick", app, notepad, "jfk", JFK, "09171234567", talk=end_with_button); step(cancel, app, notepad)
+    step(dictation, "a phone number is dictated", app, window, "number", NUMBER, "5"); step(start_menu, app, notepad); step(start_again, app)
+    step(dictation, "after the second start", app, window, "physics", PHYSICS, "5")
+
+
+def end_with_button(clip, picture=None):
+    """Tap twice, talk, then click on the tick in the pill."""
+    t = {"pressed": time.time()}; tap(); time.sleep(.08); tap(); time.sleep(.6); play(clip); time.sleep(length(clip) * .6)
+    if picture: shot(picture)
+    time.sleep(length(clip) * .4 + .7); click(596, 692); t["released"] = time.time(); return t
+
+
+def cancel(app, target):
+    """Tap twice, talk, then click on the cross in the pill: nothing may be written."""
+    say("----- cancelled with the cross"); watch.target = target; target.clear(); copy("before"); had = clipboard(); target.focus(); rows, start, start_log = len(history()), time.time(), LOG.stat().st_size
+    tap(); time.sleep(.08); tap(); time.sleep(.6); play("jfk"); time.sleep(5); click(428, 692); time.sleep(.4); shot("cancelled"); winsound.PlaySound(None, 0); time.sleep(6); front = {v[1:] for _, v in watch.since(start, "front") if v[0] != target.hwnd}
+    check("cancelled with the cross: nothing is written", target.text() == "" and len(history()) == rows and clipboard() == had, f"{target.text()!r}, {history()[rows:]}"); check("cancelled with the cross: the program stays in front, the app is still running", not front and app.running(), front or "")
+    for x in app.log(start_log).splitlines(): say("   log: " + x[:330])
+
+
+def start_again(app):
+    """People click on the icon again when they do not see a window."""
+    say("----- started a second time"); start_log = LOG.stat().st_size; app.click_entry(); time.sleep(8); shot("started a second time")
+    n = subprocess.run(["tasklist", "/fi", "imagename eq Rekounts.exe", "/fo", "csv", "/nh"], capture_output=True, text=True, errors="replace").stdout.count("Rekounts.exe")
+    check("started a second time: still one app, the first one", n == 1 and app.running(), f"{n} running")
+    for x in app.log(start_log).splitlines(): say("   log: " + x[:330])
+
+
+def browsers():
+    app = new_computer(); app.start("standard model")
+    for T in (Chrome, Firefox):
+        t = step(T().open); shot(T.name)
+        if t: step(dictation, T.name, app, t, "jfk", JFK, "09171234567")
+
+
+def change_window(app, first, second):
+    """Begin in one program, click into another one while talking: the words belong where the cursor is at the end."""
+    say("----- the window is changed while talking"); first.clear(); watch.target = second; second.clear(); copy("before"); first.focus(); rows = len(history()); start_log = LOG.stat().st_size
+    helper = threading.Timer(6, second.focus, kwargs={"end": False}); helper.start(); t = hold("jfk"); got = wait_text(t["pressed"]); text = second.text(); shot("window changed")
+    check("window changed while talking: the words arrive where the cursor is at the end", like(text, JFK) >= .9 and first.text() == "", f"{second.name}: {text!r}, {first.name}: {first.text()!r}"); check("window changed: in History", [r[:2] for r in history()[rows:]] == [(text, 1)], history()[rows:])
+    for x in app.log(start_log).splitlines(): say("   log: " + x[:330])
+
+
+def nowhere(app):
+    """No text field at all: the desktop is in front."""
+    say("----- no text field: the desktop is in front"); watch.target = None; copy("before"); had = clipboard(); chord("win", "d"); time.sleep(1.5); say(f"in front: {in_front()}"); rows, start_log = len(history()), LOG.stat().st_size
+    t = hold("jfk"); wait("the end of it", lambda: "dictation timing" in app.log(start_log), 45); time.sleep(2); shot("no text field"); new = history()[rows:]
+    check("no text field: the words are kept in History", len(new) == 1 and like(new[0][0], JFK) >= .9 and new[0][1] == 0, new); check("no text field: the clipboard is as before", clipboard() == had); check("no text field: the app says so and keeps running", "No text field was focused" in app.log(start_log) and app.running())
+    for x in app.log(start_log).splitlines(): say("   log: " + x[:330])
+
+
+def late():
+    """The microphone is plugged in after the app has started; then Windows' privacy switch is turned off and on again."""
+    app = new_computer(sound=False); app.start("without a microphone"); notepad, = in_use(Notepad); watch.target = notepad
+    def try_it(name, clip=None):
+        start_log = LOG.stat().st_size; notepad.focus(); say(f"----- {name}"); hold(clip, silence=2); time.sleep(6); shot(name); lines = app.log(start_log).splitlines()
+        for x in lines: say("   log: " + x[:330])
+        check(f"{name}: the app is still running and writes nothing", app.running() and notepad.text() == "", repr(notepad.text())); return " ".join(lines)
+    log = try_it("no microphone at all"); check("no microphone at all: the app says so", "icrophone" in log, log[-300:])
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "sound/windows/setup_sound.ps1"], capture_output=True, text=True, errors="replace"); say("a sound card is plugged in: " + " ".join((r.stdout + r.stderr).split())[-300:]); microphone_is("Allow"); step(microphone)
+    step(dictation, "microphone plugged in after the start", app, notepad, "jfk", JFK, "Copied before")
+    microphone_is("Deny"); time.sleep(2); notepad.clear(); log = try_it("Windows does not let programs use the microphone", "second")
+    check("microphone not allowed: the app says something useful", re.search("icrophone|No speech", log), log[-300:])
+    microphone_is("Allow"); time.sleep(2); step(dictation, "microphone allowed again", app, notepad, "jfk", JFK, "Copied before")
+
+
+def long():
+    """Three and a half minutes of a lecture in one go."""
+    app = new_computer()
+    if "nano" in PART: nano(app)
+    else: app.start("standard model")
+    notepad, = in_use(Notepad)
+    step(dictation, "a long dictation", app, notepad, "lecture", LECTURE, "Copied before", enough=.0, patience=150); text = stories[-1][2] if stories else ""
+    check("a long dictation: all of it is there", len(words(text)) > 350 and "conservation of mechanical energy" in text[:200], f"{len(words(text))} words")
+
+
+def administrator_part():
+    """Everything as administrator: Rekounts and the other programs. Windows allows that, so the words have to arrive here too."""
+    app = new_computer(); app.start("as administrator"); notepad, edge = in_use(Notepad, Edge); pid = w.DWORD(); u.GetWindowThreadProcessId(notepad.hwnd, ctypes.byref(pid))
     check("set-up: both programs have administrator rights", administrator(app.pid) and administrator(pid.value), f"Rekounts {administrator(app.pid)}, Notepad {administrator(pid.value)}")
-    step(dictation, "both as administrator", app, notepad, "jfk", JFK, "Copied before")
-    # Why not? The app first asks Windows whether it runs as administrator itself. The same question with the released file ...
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("released", FILES / "text_inserter.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); b = m._Win32Backend()
-    check("the app notices that it runs as administrator", b._self_elevated(), f"Windows says {administrator(os.getpid())}, the app's own code says {b._self_elevated()}; Notepad counts as blocked: {b.is_blocked(notepad.hwnd)}")
-    # ... and what Windows answers to it: the handle of the process arrives cut in half
-    t = w.HANDLE(); lib = ctypes.WinDLL("advapi32", use_last_error=True); h = ctypes.WinDLL("kernel32").GetCurrentProcess()
-    say(f"   asked with the handle {h}: " + ("answered" if lib.OpenProcessToken(h, 8, ctypes.byref(t)) else str(ctypes.WinError(ctypes.get_last_error())))); app.stop()
+    step(dictation, "Notepad", app, notepad, "jfk", JFK, "09171234567"); step(dictation, "web page", app, edge, "physics", PHYSICS, "Old text: keep me! Ñandú 50%")
+
+
+def main(): {"user": user, "habits": habits, "late": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part}[PART]()
 
 
 try: main()

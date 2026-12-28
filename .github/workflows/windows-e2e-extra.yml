@@ -1,0 +1,55 @@
+name: windows-e2e-extra
+on:
+  push:
+    branches: [test/windows-e2e-0.5.0]
+permissions:
+  contents: write      # only to download a release that is still a draft
+concurrency:
+  group: windows-e2e-extra
+  cancel-in-progress: true
+jobs:
+  dictate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: habits, os: windows-2025}
+          - {part: late, os: windows-2025}
+          - {part: long, os: windows-2025}
+          - {part: long-nano, os: windows-2025}
+          - {part: browsers, os: windows-2025}
+    name: ${{ matrix.part }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      RELEASE: v0.5.1
+      PYTHONUTF8: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Fetch the release and the recorded speech
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --dir files --pattern Rekounts-Setup.exe --pattern SHA256SUMS.txt
+          curl --fail --location --retry 3 --output files/jfk.flac https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.0.3/tests/data/jfk.flac
+          curl --fail --location --retry 3 --output files/physicsworks.wav https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.1.0/tests/data/physicsworks.wav
+          ls -l files
+      # v1.0.6: installs VB-CABLE. What is played on its one end comes out of its other end, the microphone.
+      - name: A sound card made of software
+        if: matrix.part != 'late'
+        uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
+      - name: A sound card made of software, for later
+        if: matrix.part == 'late'
+        uses: actions/checkout@v4
+        with: {repository: LABSN/sound-ci-helpers, ref: 19599c3a177e6420c061a473b5aa63d1bc73c925, path: sound, persist-credentials: false}
+      - name: Tools for the test
+        run: python -m pip install --quiet --disable-pip-version-check sounddevice soundfile numpy pillow
+      - name: Dictate
+        timeout-minutes: 10
+        run: python e2e.py files ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "${{ matrix.part }}-${{ matrix.os }}", path: out}
