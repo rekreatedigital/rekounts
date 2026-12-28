@@ -1,0 +1,25 @@
+name: mac-ghost
+on:
+  push:
+    branches: [test/mac-e2e-0.5.0]
+    paths: [ghost.py, vkbd.py, .github/workflows/mac-ghost.yml]
+# Throwaway check for one release: how macOS counts modifier keys. Needs no app, writes nothing.
+permissions:
+  contents: read
+jobs:
+  ghost:
+    concurrency: {group: mac-ghost, cancel-in-progress: true}
+    runs-on: macos-15-intel
+    timeout-minutes: 8
+    env: {PYTHONUTF8: "1"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: mkdir -p out && python -m pip install -q pyobjc-framework-Quartz==11.1 pyobjc-framework-Cocoa==11.1 pyobjc-framework-ApplicationServices==11.1 sounddevice==0.4.7 numpy==1.26.4 2>&1 | tail -n 3
+      - name: Does macOS count a Cmd+V as a modifier key?
+        timeout-minutes: 5
+        run: python -u ghost.py ghost 2>&1 | tee out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: ghost, path: out}

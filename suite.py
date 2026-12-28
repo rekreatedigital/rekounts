@@ -27,9 +27,18 @@ def words_come(t, times=1, limit=90):
 def board(): return sh(["pbpaste"], show=False)[1]
 
 
+def watch_keys(): subprocess.Popen([sys.executable, "observer.py", str(OUT / "events.log")], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(1); say(watcher())
+
+
 # --- paste -----------------------------------------------------------------------------------------
 def late_program():
-    for late in (0.3, 0.6, 0.9): open_doc(f"late-{late}"); kind = speak(f"late-{late}", late=late); check(f"the text program reacts {late} s late: the words arrive", kind == "the words", kind)
+    """The program with the text field is busy when Cmd+V comes and reads the clipboard only later."""
+    for late in (0.0, 0.3, 0.6, 0.9):
+        name = f"late-{late}"; open_doc(name); out = OUT / f"{name}-page.txt"; p = subprocess.Popen([sys.executable, "slow_app.py", str(late), str(out)]); time.sleep(3); who = front()
+        t = talk()
+        while time.time() - t < 60 and not (out.exists() and out.read_text()): time.sleep(0.05)
+        time.sleep(1.6); text = out.read_text() if out.exists() else ""; shot(name); p.kill(); p.wait(); kind = "the words" if "fellow" in words(text) else "THE OLD CLIPBOARD" if "old clipboard" in text else "nothing" if not text else "something else"
+        say(f"{name}: in front {who} | arrived: {kind} | {text!r}"); check(f"a program reads the clipboard {late} s late: the words arrive", kind == "the words", kind); check(f"a program reads the clipboard {late} s late: the old clipboard is back", board() == f"old clipboard {name}", repr(board()))
 
 
 def own_paste():
@@ -41,6 +50,26 @@ def own_paste():
 def two_in_a_row():
     open_doc("two"); old = "old clipboard two"; first = words_come(talk()); second = words_come(talk(), 2); time.sleep(2); text = textedit_text() or ""
     check("two dictations directly after each other: both arrive, nothing else", first and second and old not in text and words(text).count("fellow") == 2, repr(text)); check("two dictations: the old clipboard is back", board() == old, repr(board()))
+
+
+def two_waiting():
+    """The second dictation is finished before the first one is pasted."""
+    open_doc("waiting"); at = log_size(); first = talk(5.0); time.sleep(0.15); t = talk(1.6); early = textedit_text(); took = words_come(t, 2, 60); time.sleep(2); text, log = textedit_text() or "", log_from(at)
+    say("in the letter when the second one ended:", repr(early), "| both there after", took); trace(log); held_up = re.findall(r"modifiers still held.*", log)
+    check("a second dictation ends while the first is still being written: both arrive", took is not None and "old clipboard" not in text, repr(text)); check("the second one does not wait for a Command key nobody holds", not held_up, held_up); check("two waiting dictations: the old clipboard is back", board() == "old clipboard waiting", repr(board()))
+
+
+def stuck_command():
+    """Which way of sending Cmd+V leaves macOS believing that Command is still held? No Rekounts here, only macOS and TextEdit."""
+    quit_app(); Q = Quartz; private = Q.CGEventSourceCreate(Q.kCGEventSourceStatePrivate); TAPS = {"hid": Q.kCGHIDEventTap, "session": Q.kCGSessionEventTap, "annotated": Q.kCGAnnotatedSessionEventTap}
+    C = Q.kCGEventFlagMaskCommand          # what Rekounts sends: Command, but neither the left nor the right key
+    def send(source, tap, up_flags, release):
+        for code, down, flags in ((9, True, C), (9, False, up_flags)) + (((CMD, False, 0),) if release else ()):
+            e = Q.CGEventCreateKeyboardEvent(source, code, down); Q.CGEventSetFlags(e, flags); Q.CGEventPost(TAPS[tap], e)
+    for i, (name, how) in enumerate({"as today": (None, "hid", C, False), "V up without the Command flag": (None, "hid", 0, False), "private source": (private, "hid", C, False), "private source, V up without the flag": (private, "hid", 0, False), "session level": (None, "session", C, False), "last level": (None, "annotated", C, False), "with a Command release at the end": (None, "hid", C, True)}.items()):
+        open_doc(f"stuck-{i}"); lone(CTRL); time.sleep(0.4); before = held(); n = len(watcher()); send(*how); time.sleep(0.15); soon = held(); time.sleep(1.2); later = held()
+        say(f"{name}: arrived {'old clipboard' in (textedit_text() or '')} | Command held before {before[1]}, after 0.15 s {soon[1]}, after 1.4 s {later[1]} | flags {Quartz.CGEventSourceFlagsState(HID):#x} | events: {[re.sub(r' from_pid.*', '', x) for x in watcher()[n:]]}")
+    lone(CTRL); fresh("after-stuck")
 
 
 def quit_at_once():
@@ -133,7 +162,8 @@ def quits(times=8):
 
 
 if __name__ == "__main__":
-    steps = {"paste": (machine, microphone, prepare, ready, late_program, own_paste, two_in_a_row, quit_at_once, how_late_is_textedit, busy_mac), "quiet": (prepare, nap_on, control_program, nap_and_lock, nap_and_idle, lock_screen, quits, still_allowed, many_locks)}[PART]
+    steps = {"paste": (machine, microphone, prepare, ready, late_program, own_paste, stuck_command, two_in_a_row, two_waiting, quit_at_once), "busy": (watch_keys, how_late_is_textedit, busy_mac),
+             "quiet": (watch_keys, nap_on, control_program, nap_and_lock, nap_and_idle, lock_screen, quits, still_allowed, many_locks)}[PART]
     for s in steps:
         if time.time() < END: step(s)
         else: results.append((False, f"{s.__name__} not reached in time", ""))

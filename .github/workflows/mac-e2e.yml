@@ -2,6 +2,7 @@ name: mac-e2e
 on:
   push:
     branches: [test/mac-e2e-0.5.0]
+    paths: [run-e2e.txt]
 # Throwaway check for one release. Reads the built apps, writes nothing.
 permissions:
   contents: read
@@ -16,7 +17,7 @@ jobs:
     # Mac machines are scarce: never more than one of these on each kind of Mac.
     concurrency: {group: "mac-e2e-${{ matrix.machine }}", cancel-in-progress: true}
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 25
+    timeout-minutes: 34
     env:
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -39,11 +40,19 @@ jobs:
           wait
           tail -n 3 out/setup-*.txt; ls -lR new old; ls -l jfk.flac
       - name: Pasting
-        timeout-minutes: 10
+        timeout-minutes: 9
         run: python -u suite.py paste 8 2>&1 | tee out/log.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "paste-${{ matrix.machine }}", path: out}
+      - name: A busy Mac
+        if: ${{ !cancelled() }}
+        timeout-minutes: 9
+        env: {E2E_OUT: out3}
+        run: mkdir -p out3; python -u suite.py busy 8 2>&1 | tee out3/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "busy-${{ matrix.machine }}", path: out3}
       - name: App Nap, lock screen, quitting
         if: ${{ !cancelled() }}
         timeout-minutes: 12
