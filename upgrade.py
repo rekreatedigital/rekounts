@@ -22,6 +22,7 @@ def update():
     check(f"update {OLD_ONE[0]} -> {new}: History kept", before and now[:len(before)] == before, f"{len(before)} before, {len(now)} now"); say("password asked:", len(ASKED), "time(s)")
 
 
+subprocess.Popen([sys.executable, "observer.py", str(OUT / "events.log")], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 for s in (old_version, update):
     if time.time() < END: step(s)
     else: results.append((False, f"{s.__name__} not reached in time", ""))
