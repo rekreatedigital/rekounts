@@ -65,7 +65,7 @@ def dialogs():
 
 
 def a_question(d): return not any(t.startswith("Verifying") for t in d[2]) and any(b in d[3] for b in ("Done", "Move to Trash", "OK", "Open", "Open Anyway", "Allow", "Deny"))
-def wants_password(d): return any(attr(f, "AXSubrole") == "AXSecureTextField" for f in d[4]) or d[0] in ("SecurityAgent", "coreautha", "LocalAuthenticationRemoteService")
+def wants_password(d): return any(attr(f, "AXSubrole") == "AXSecureTextField" for f in d[4]) or (d[0] == "SecurityAgent" and not d[2])
 
 
 def of_program(name, title=""):
@@ -89,14 +89,29 @@ def wait_for(limit, ready):
 
 
 def type_password(d, tag):
-    """The person's own password, in a window that asks for it."""
-    ASKED.append(tag); secure = [f for f in d[4] if attr(f, "AXSubrole") == "AXSecureTextField"]
-    if secure:
-        others = [f for f in d[4] if attr(f, "AXSubrole") != "AXSecureTextField"]; say("the name field says:", [attr(f, "AXValue") for f in others])
-        for f in others[:1]: AX.AXUIElementSetAttributeValue(f, "AXFocused", True); AX.AXUIElementSetAttributeValue(f, "AXValue", ADMIN); time.sleep(0.2)
-        AX.AXUIElementSetAttributeValue(secure[0], "AXFocused", True); time.sleep(0.2); AX.AXUIElementSetAttributeValue(secure[0], "AXValue", PASSWORD); time.sleep(0.3); go = next((b for b in ("OK", "Unlock", "Allow", "Modify Settings", "Continue", "Open Anyway") if b in d[3]), None)
-        say("typed the password, pressed", go); press(d[3][go]) if go else stroke(36)
-    else: say("cannot read the fields, typing on the keyboard"); stroke(48, 0x20002); stroke(0, 0x100008); type_text(ADMIN); time.sleep(0.2); stroke(48); type_text(PASSWORD); time.sleep(0.3); stroke(36)
+    """Answer like the person at the Mac: own name (it is there already), own password, a mouse click on OK. Then Return, then the other administrator."""
+    ASKED.append(tag); me = os.environ.get("USER", "runner")
+    for n in range(6):
+        now = next((x for x in dialogs() if x[0] == d[0] and wants_password(x)), None)
+        if now is None: say(f"the password was accepted, try {n}"); return True
+        secure = [f for f in now[4] if attr(f, "AXSubrole") == "AXSecureTextField"]; others = [f for f in now[4] if attr(f, "AXSubrole") != "AXSecureTextField"]; who = me if n < 3 else ADMIN
+        if n == 0: say("the name field says:", [attr(f, "AXValue") for f in others], "| buttons:", list(now[3]))
+        if not secure: type_text(PASSWORD); time.sleep(0.3); stroke(36); time.sleep(5); continue
+        for f in others[:1]:
+            if attr(f, "AXValue") != who: AX.AXUIElementSetAttributeValue(f, "AXFocused", True); time.sleep(0.2); AX.AXUIElementSetAttributeValue(f, "AXValue", who); time.sleep(0.3)
+        click(secure[0]); time.sleep(0.5); AX.AXUIElementSetAttributeValue(secure[0], "AXValue", ""); time.sleep(0.2); type_text(PASSWORD); time.sleep(0.6); go = next((now[3][b] for b in ("OK", "Unlock", "Allow", "Modify Settings", "Continue") if b in now[3]), None)
+        if n % 2 == 0 and go is not None: click(go); how = "mouse click on OK"
+        else: stroke(36); how = "Return"
+        gone = wait_for(9, lambda: not any(x[0] == d[0] and wants_password(x) for x in dialogs())); say(f"password of {who}, {how}:", "accepted" if gone else "the window is still there"); shot(f"{tag}-password-try-{n + 1}")
+        if gone: return True
+    return False
+
+
+def close_questions():
+    """So that one step that went wrong does not spoil all the others."""
+    for d in dialogs():
+        go = next((b for b in ("Cancel", "Done", "Deny", "Don’t Allow") if b in d[3]), None)
+        if go: press(d[3][go]); time.sleep(0.5); any(same(x) == same(d) for x in dialogs()) and click(d[3][go]); say(f"closed a question of {d[0]} with {go}"); time.sleep(0.8)
 
 
 TYPED, SHEET = set(), upd.answer_sheet
@@ -205,7 +220,7 @@ def first_open(tag):
     if not ok: shot(f"{tag}-did-not-start"); clean_start()
 
 
-def clean_start(): say("TEST FALLBACK: taking the mark 'from the internet' off"); quit_app(); sh(f"xattr -dr com.apple.quarantine {APP}"); launch()
+def clean_start(): say("TEST FALLBACK: taking the mark 'from the internet' off"); close_questions(); quit_app(); sh(f"xattr -dr com.apple.quarantine {APP}"); launch()
 
 
 def allow_all(tag):
@@ -273,12 +288,15 @@ def why_not():
 def machine_works():
     (OUT / "probe-1.txt").write_text(""); (OUT / "probe-2.txt").write_text("")
     if usable("1"): check("test setup: Apple's own programs show their windows on this Mac", True); return
-    why_not(); sh("killall -9 TextEdit 'System Settings'"); time.sleep(20)
+    why_not(); say("switching the icon service off instead"); a = f"gui/{os.getuid()}/com.apple.iconservices.iconservicesagent"; sh(["launchctl", "bootout", a], timeout=40); sh(["launchctl", "disable", a], timeout=40); sh("killall -9 TextEdit 'System Settings'; killall Dock Finder"); time.sleep(12)
     if not check("test setup: Apple's own programs show their windows on this Mac", usable("2")): why_not(); finish(); say("NOTHING ABOUT REKOUNTS CAN BE TESTED HERE"); sys.stdout.flush(); os._exit(0)
 
 
 def install_new(): within(200, "1 open and drag", open_and_drag, "1-install", OLD)
-def start_new(): within(520, "3 first open", first_open, "3-new"); pid_of("Rekounts") or clean_start()
+def running(): return bool(pid_of("Rekounts")) and "Rekounts started" in log_from(0)
+
+
+def start_new(): within(520, "3 first open", first_open, "3-new"); running() or clean_start()
 def links(): within(60, "links to the settings", settings_links)
 def allow_new(): within(230, "5 allow", allow_all, "5-new"); by_script_if_needed()
 def reopen_new(): reopen("6-new"); menu_icon("6-new")
@@ -287,7 +305,7 @@ def dictate_new(): OLD_ONE.append(version()); within(150, "first dictation", dic
 
 def update_1_quit():
     global BEFORE
-    menu_icon("u1", "Quit"); check("guide, updating 1: Quit in the menu of the menu-bar icon ends Rekounts", not pid_of("Rekounts")); quit_app(); set_config(sound_volume=0.05); BEFORE = entries()
+    menu_icon("u1", "Quit"); check("guide, updating 1: Quit in the menu of the menu-bar icon ends Rekounts", not pid_of("Rekounts")); quit_app(); (DATA / "config.json").exists() and set_config(sound_volume=0.05); BEFORE = entries() if (DATA / "history.db").exists() else []
 def update_2_replace(): within(200, "update 2 replace", open_and_drag, "u2", NEW, True)
 
 
@@ -299,7 +317,7 @@ def update_3_minus():
     say("password asked:", len(ASKED), "time(s)")
 
 
-def update_4_open(): within(400, "update 4 open", first_open, "u4"); pid_of("Rekounts") or clean_start()
+def update_4_open(): at = log_size(); within(460, "update 4 open", first_open, "u4"); "Rekounts started" in log_from(at) or clean_start()
 def update_5_allow(): shot("u5-opened"); check("guide, updating 5: the Permissions window opens by itself", isinstance(state(), dict), state()); within(230, "update 5 allow", allow_all, "u5"); by_script_if_needed(); reopen("u5")
 
 
@@ -311,5 +329,5 @@ def update_6_dictate():
 BEFORE = []
 if __name__ == "__main__":
     # a new person installs the earlier preview (same windows, same steps), and later updates to the published one
-    run((about, machine, screen, machine_works, microphone, prepare, install_new, start_new, links, allow_new, reopen_new, dictate_new,
+    run((about, machine, screen, machine_works, microphone, prepare, own_password, install_new, start_new, links, allow_new, reopen_new, dictate_new,
          update_1_quit, update_2_replace, update_3_minus, update_4_open, update_5_allow, update_6_dictate, late, own, suite.quit_at_once, new_icon))
