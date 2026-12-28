@@ -1,7 +1,7 @@
 name: clean-machine
 on:
   push:
-    branches: [test/clean-machine-0.5.0]
+    branches: [test/clean-machine-0.5.1]
 # Drafts are only visible with write access. Nothing here writes.
 permissions:
   contents: write
@@ -13,8 +13,9 @@ jobs:
         include:
           - {what: fresh, os: windows-2025}
           - {what: fresh, os: windows-2022}
-          - {what: upgrade, os: windows-2025}
-    name: ${{ matrix.what }} (${{ matrix.os }})
+          - {what: upgrade, os: windows-2025, old: 0.4.3}
+          - {what: upgrade, os: windows-2022, old: 0.5.0}
+    name: ${{ matrix.what }} ${{ matrix.old }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -25,12 +26,13 @@ jobs:
       - name: Fetch the release files
         shell: bash
         run: |
-          gh release download v0.5.0 --repo "$GITHUB_REPOSITORY" --dir files
+          gh release download v0.5.1 --repo "$GITHUB_REPOSITORY" --dir files
+          gh release download v0.5.0 --repo "$GITHUB_REPOSITORY" --dir files --pattern Rekounts-Setup-0.5.0.exe
           gh release download v0.4.3 --repo "$GITHUB_REPOSITORY" --dir files --pattern Rekounts-Setup-0.4.3.exe
           curl --fail --location --retry 3 --output files/jfk.flac https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.0.3/tests/data/jfk.flac
           ls -l files
       - name: Use it
-        run: python -I check.py ${{ matrix.what }} files
+        run: python -I check.py ${{ matrix.what }} files ${{ matrix.old }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "${{ matrix.what }}-${{ matrix.os }}", path: out}
+        with: {name: "${{ matrix.what }}-${{ matrix.old }}-${{ matrix.os }}", path: out}
