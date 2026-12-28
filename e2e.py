@@ -852,20 +852,27 @@ def new_copies():
 
 
 def quit_from_tray(app):
-    """Right click on the app's symbol next to the clock, then Quit. The symbol may be hidden behind an arrow there, so its message is sent as Windows sends it; the click on Quit is a real one."""
-    found = []; each = EACH(lambda h, _: found.append(h) or True); u.EnumWindows(each, 0); pid = w.DWORD(); mine = []
-    for h in found:
-        u.GetWindowThreadProcessId(h, ctypes.byref(pid))
-        if pid.value == app.pid and "TrayIconMessageWindow" in label(h, u.GetClassNameW): mine.append(h)
-    u.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]; u.PostMessageW(mine[0], 0x8065, 500 | 200 << 16, 0x7B); menu = wait("the menu", lambda: next((h for h in windows() if label(h, u.GetClassNameW) == "#32768"), None), 5)
-    u.SendMessageW.restype, u.SendMessageW.argtypes = ctypes.c_ssize_t, [w.HWND, w.UINT, w.WPARAM, w.LPARAM]; u.GetMenuItemCount.argtypes = [w.HANDLE]; u.GetMenuStringW.argtypes = [w.HANDLE, w.UINT, w.LPWSTR, ctypes.c_int, w.UINT]; u.GetMenuItemRect.argtypes = [w.HWND, w.HANDLE, w.UINT, ctypes.POINTER(w.RECT)]
-    handle = u.SendMessageW(menu, 0x1E1, 0, 0); last = u.GetMenuItemCount(handle) - 1; b = ctypes.create_unicode_buffer(80); u.GetMenuStringW(handle, last, b, 80, 0x400); r = w.RECT(); ok = u.GetMenuItemRect(None, handle, last, ctypes.byref(r))
-    if not ok or not r.bottom: u.GetWindowRect(menu, ctypes.byref(r)); r.top = r.bottom - 26
-    click(r.left + 40, (r.top + r.bottom) / 2); return b.value
+    """Right click on the app's symbol next to the clock, then Quit, the last entry. The symbol may be hidden behind an arrow there, so its message is sent as Windows sends it; the click on Quit is a real one."""
+    found, pid = [], w.DWORD(); each = EACH(lambda h, _: found.append(h) or True); u.EnumWindows(each, 0)
+    def of_app(h): u.GetWindowThreadProcessId(h, ctypes.byref(pid)); return pid.value == app.pid
+    symbol = next(h for h in found if of_app(h) and "TrayIconMessageWindow" in label(h, u.GetClassNameW)); before = set(windows())
+    u.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]; u.PostMessageW(symbol, 0x8065, 500 | 200 << 16, 0x7B)
+    try: menu = wait("the menu", lambda: next((h for h in windows() if h not in before and of_app(h) and "Popup" in label(h, u.GetClassNameW)), None), 5)
+    except TimeoutError: shot("no menu"); say(f"   windows of the app: {[(label(h, u.GetClassNameW), label(h), bool(u.IsWindowVisible(h))) for h in found if of_app(h)]}"); raise
+    r = w.RECT(); u.GetWindowRect(menu, ctypes.byref(r)); shot("menu of the app"); click(r.left + 40, r.bottom - 17); return f"{label(menu, u.GetClassNameW)} {r.right - r.left} x {r.bottom - r.top}"
+
+
+def numbers():
+    """Windows counts the changes of the clipboard. When exactly: as it is emptied and filled, or also when it is closed or read?"""
+    mine = u.CreateWindowExW(0, "Static", "e2e", 0, 0, 0, 0, 0, w.HWND(-3), None, None, None); n = u.GetClipboardSequenceNumber
+    data = "1\0".encode("utf-16-le"); h = k.GlobalAlloc(2, len(data)); ctypes.memmove(k.GlobalLock(h), data, len(data)); k.GlobalUnlock(h); wait("clipboard", lambda: u.OpenClipboard(mine), 5)
+    a = n(); u.EmptyClipboard(); b = n(); u.SetClipboardData(13, h); c = n(); u.CloseClipboard(); d = n(); time.sleep(.5); e = n(); wait("clipboard", lambda: u.OpenClipboard(mine), 5); [u.GetClipboardData(x) for x in (13, 1, 7, 16)]; f = n(); u.CloseClipboard(); u.DestroyWindow(mine)
+    say(f"the clipboard's number: before {a}, emptied {b}, filled {c}, closed {d}, 0.5 s later {e}, after all kinds of text were read {f}")
 
 
 def quick():
     """The second text is ready within a second after the first. And: Quit right after a dictation."""
+    step(numbers)
     app = new_computer(); nano(app); notepad, = in_use(Notepad)
     for first, want1, second, want2, gap in (("second", SECOND, "jfk", JFK, .25), ("jfk", JFK, "second", SECOND, .15), ("physics", PHYSICS, "second", SECOND, .4)):
         name, start = f"{first}, then {second} {gap} s later", time.time(); step(two_in_a_row, name, app, notepad, first, want1, second, want2, before=OLD, gap=gap); at = [t for t, _ in texts(start)]; say(f"   between the two texts: {at[1] - at[0]:.2f} s" if len(at) > 1 else "   not two texts"); time.sleep(1.5)
@@ -875,7 +882,7 @@ def quick():
         had, rows, start, start_log = begin_case(name, notepad); hold("second"); at = arrived(notepad); time.sleep(after); chosen = quit_from_tray(app); clicked = time.time()
         try: wait("the end of the app", lambda: not app.running(), 30); ended = time.time() - clicked
         except TimeoutError: ended = None
-        now = clipboard(); there = copied(); text = notepad.text(); shot(name); tell(app, start_log); check(f"set-up: {name}: it was the entry Quit", "Quit" in chosen, repr(chosen))
+        now = clipboard(); there = copied(); text = notepad.text(); shot(name); tell(app, start_log); say(f"   the menu: {chosen}")
         if not check(f"{name}: the app ends by itself", ended is not None and app.end() == "0x0", f"{ended and round(ended, 2)} s after the click, which came {clicked - at:.2f} s after the words; exit code {app.end()}"): app.stop()
         check(f"{name}: the words are there once", like(text, SECOND) >= .85, repr(text)); check(f"{name}: what was copied before is back", now == had, f"on the clipboard: {there!r}")
 

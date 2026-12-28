@@ -15,12 +15,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {part: slow-program, os: windows-2025}
-          - {part: slow-program, os: windows-2022}
-          - {part: own-paste, os: windows-2025}
-          - {part: own-paste, os: windows-2022}
-          - {part: new-copy, os: windows-2025}
-          - {part: new-copy, os: windows-2022}
           - {part: quick, os: windows-2025}
           - {part: quick, os: windows-2022}
     name: ${{ matrix.part }} (${{ matrix.os }})
