@@ -24,7 +24,7 @@ def sha(p): return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 def installed():
     found = []
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL) as root:
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, UNINSTALL) as root:   # missing on a new computer
         for i in range(winreg.QueryInfoKey(root)[0]):
             with winreg.OpenKey(root, winreg.EnumKey(root, i)) as k:
                 try: name = winreg.QueryValueEx(k, "DisplayName")[0]
