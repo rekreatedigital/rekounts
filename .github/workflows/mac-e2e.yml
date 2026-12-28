@@ -6,15 +6,15 @@ on:
 permissions:
   contents: read
   actions: read
-# Mac machines are scarce: never more than one of these at a time.
-concurrency: {group: mac-e2e, cancel-in-progress: true}
 jobs:
-  dictate:
+  accept:
     strategy:
       fail-fast: false
-      matrix: {machine: [macos-15-intel]}
+      matrix: {machine: [macos-15]}
+    # Mac machines are scarce: never more than one of these on each kind of Mac.
+    concurrency: {group: "mac-e2e-${{ matrix.machine }}", cancel-in-progress: true}
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 13
+    timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -27,17 +27,25 @@ jobs:
         with: {python-version: "3.12"}
       - name: Fetch the two apps, the speech clip, the virtual microphone and the test tools
         run: |
-          arch=$(uname -m); mkdir -p new old out
-          gh release download v0.5.0-mac-preview.1 --repo "$GITHUB_REPOSITORY" --pattern "Rekounts-macos-$arch-preview.dmg" --dir new > out/setup-new.txt 2>&1 &
-          gh release download v0.4.4-preview.1 --repo "$GITHUB_REPOSITORY" --pattern "Rekounts-macos-$arch-preview.dmg" --dir old > out/setup-old.txt 2>&1 &
+          arch=$(uname -m); mkdir -p new old out out2
+          gh run download 52212726396 --repo "$GITHUB_REPOSITORY" --name "Rekounts-macos-$arch-preview" --dir new > out/setup-new.txt 2>&1 &
+          gh release download v0.5.0-mac-preview.1 --repo "$GITHUB_REPOSITORY" --pattern "Rekounts-macos-$arch-preview.dmg" --dir old > out/setup-old.txt 2>&1 &
           curl -sS --fail --location --retry 3 --output jfk.flac https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.0.3/tests/data/jfk.flac &
           brew install --cask blackhole-2ch > out/setup-blackhole.txt 2>&1 &
           python -m pip install -q pyobjc-framework-Quartz==11.1 pyobjc-framework-Cocoa==11.1 pyobjc-framework-ApplicationServices==11.1 sounddevice==0.4.7 numpy==1.26.4 > out/setup-pip.txt 2>&1 &
           wait
-          tail -n 3 out/setup-*.txt; ls -l new old jfk.flac
-      - name: Use it like a person
-        timeout-minutes: 10
-        run: python -u lost2.py 2>&1 | tee out/log.txt
+          tail -n 3 out/setup-*.txt; ls -lR new old; ls -l jfk.flac
+      - name: A new user, then the update by the published steps
+        timeout-minutes: 8
+        run: python -u final.py first 2>&1 | tee out/log.txt
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "lost-${{ matrix.machine }}", path: out}
+        with: {name: "first-${{ matrix.machine }}", path: out}
+      - name: A key release that never arrives, then Nano
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        env: {E2E_OUT: out2}
+        run: python -u final.py second 2>&1 | tee out2/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "second-${{ matrix.machine }}", path: out2}
