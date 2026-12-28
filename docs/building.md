@@ -20,7 +20,7 @@ One run produces everything a release needs, in `dist\`:
 
 The speech model is *not* bundled; it downloads once on first run from this
 project's own release host (see
-[Where the speech models come from](#where-the-speech-models-come-from)).
+[Where the speech models come from](model-license.md)).
 
 The installer step needs **Inno Setup 6.3 or newer**, a build-time dependency
 only — nothing in the app uses it:

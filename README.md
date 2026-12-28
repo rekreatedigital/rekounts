@@ -15,7 +15,7 @@ to make, and it's free — not a trial, not a "Pro" tier waiting for you later.
 
 **New in 0.5.0:** Nano, an optional speech model for English that mishears less
 and is several times faster, far fewer typos, and dictations that no longer get
-lost. [See what's new](https://rekounts.com/whats-new.html).
+lost. [See what's new](https://github.com/rekreatedigital/rekounts/releases/tag/v0.5.0).
 
 > Windows 10/11 has the stable download. Mac support targets Apple Silicon
 > and Intel on macOS 13+, but remains experimental pending hands-on testing.

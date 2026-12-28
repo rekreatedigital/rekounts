@@ -55,7 +55,7 @@ The current app reports version **0.5.0**, published as `v0.5.0-mac-preview.1`.
 It has the same changes as the Windows release of that version, including the
 optional Nano model for English (Settings → Speech model). On a Mac, Nano has
 only been checked automatically, so tell us how it does with your voice. See
-[what's new](https://rekounts.com/whats-new.html).
+[what's new](https://github.com/rekreatedigital/rekounts/releases/tag/v0.5.0).
 
 To update an existing Mac installation, quit Rekounts, drag the new app into
 Applications and choose Replace, then reopen it. Settings and history stay in
