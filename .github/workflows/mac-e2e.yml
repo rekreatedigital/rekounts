@@ -1,0 +1,39 @@
+name: mac-e2e
+on:
+  push:
+    branches: [test/mac-e2e-0.5.0]
+# Throwaway check for one release. Reads the built apps, writes nothing.
+permissions:
+  contents: read
+  actions: read
+# Mac machines are scarce: never more than one of these at a time.
+concurrency: {group: mac-e2e, cancel-in-progress: true}
+jobs:
+  dictate:
+    runs-on: macos-15-intel
+    timeout-minutes: 16
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Fetch the two apps, the speech clip, the virtual microphone and the test tools
+        run: |
+          arch=$(uname -m); mkdir -p new old out
+          gh run download 52200196163 --repo "$GITHUB_REPOSITORY" --name "Rekounts-macos-$arch-preview" --dir new > out/setup-new.txt 2>&1 &
+          gh release download v0.4.4-preview.1 --repo "$GITHUB_REPOSITORY" --pattern "Rekounts-macos-$arch-preview.dmg" --dir old > out/setup-old.txt 2>&1 &
+          curl -sS --fail --location --retry 3 --output jfk.flac https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.0.3/tests/data/jfk.flac &
+          brew install --cask blackhole-2ch > out/setup-blackhole.txt 2>&1 &
+          python -m pip install -q pyobjc-framework-Quartz==11.1 pyobjc-framework-Cocoa==11.1 pyobjc-framework-ApplicationServices==11.1 sounddevice==0.4.7 numpy==1.26.4 > out/setup-pip.txt 2>&1 &
+          wait
+          tail -n 3 out/setup-*.txt; ls -l new old jfk.flac
+      - name: Use it like a person
+        run: python -u e2e.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: evidence, path: out}
