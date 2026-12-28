@@ -65,10 +65,12 @@ class ScratchpadStore:
 
     def __init__(self, path: Path | None = None):
         self.path = Path(path) if path else default_scratchpad_path()
+        self.read_failed = False
 
     def load(self) -> dict:
         """``{"html": str, "geometry": [x, y, w, h] | None}``. Never raises."""
         blank = {"html": "", "geometry": None}
+        self.read_failed = False
         try:
             # utf-8-sig for the same reason config.py uses it: a hand-edit saved
             # from Notepad arrives with a BOM.
@@ -76,6 +78,7 @@ class ScratchpadStore:
         except FileNotFoundError:
             return blank
         except (ValueError, OSError) as e:
+            self.read_failed = isinstance(e, OSError)
             log.warning("could not read the scratchpad file (%s); "
                         "starting with an empty note", e)
             return blank

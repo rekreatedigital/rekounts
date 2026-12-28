@@ -45,6 +45,14 @@ def _clear_layout(layout):
             _clear_layout(item.layout())
 
 
+def _plain_label(text):
+    """A label for the user's own words. Left to itself Qt takes "a <b and c> d"
+    for web code: it hides that part, and would load a picture named in there."""
+    label = QtWidgets.QLabel(text)
+    label.setTextFormat(QtCore.Qt.PlainText)
+    return label
+
+
 # ============================================================ Dictation page
 class DictationPage(QtWidgets.QWidget):
     PAGE = 50
@@ -156,7 +164,7 @@ class DictationPage(QtWidgets.QWidget):
         left = QtWidgets.QVBoxLayout()
         left.setSpacing(5)
         text = entry.get("cleaned_text") or entry.get("raw_text") or ""
-        body = QtWidgets.QLabel(text)
+        body = _plain_label(text)
         body.setWordWrap(True)
         body.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         left.addWidget(body)
@@ -195,7 +203,7 @@ class DictationPage(QtWidgets.QWidget):
     def _copy(self, text, button):
         QtWidgets.QApplication.clipboard().setText(text)
         button.setText("Copied")
-        QtCore.QTimer.singleShot(1200, lambda: button.setText("Copy"))
+        QtCore.QTimer.singleShot(1200, button, lambda: button.setText("Copy"))
 
     def _delete(self, entry_id):
         self.history.delete(entry_id)
@@ -434,11 +442,11 @@ class DictionaryPage(QtWidgets.QWidget):
         lay.setContentsMargins(14, 10, 12, 10)
         col = QtWidgets.QVBoxLayout()
         col.setSpacing(2)
-        w = QtWidgets.QLabel(entry["word"])
+        w = _plain_label(entry["word"])
         w.setStyleSheet("font-weight: 600;")
         col.addWidget(w)
         if entry.get("sounds_like"):
-            sl = QtWidgets.QLabel(f"sounds like “{entry['sounds_like']}”")
+            sl = _plain_label(f"sounds like “{entry['sounds_like']}”")
             sl.setProperty("role", "meta")
             col.addWidget(sl)
         lay.addLayout(col, 1)
@@ -645,7 +653,7 @@ class Dashboard(QtWidgets.QWidget):
         row.setSpacing(9)
         self._avatar_label = QtWidgets.QLabel()
         self._avatar_label.setFixedSize(26, 26)
-        self._name_label = QtWidgets.QLabel()
+        self._name_label = _plain_label("")
         self._name_label.setStyleSheet(
             f"color: {TEXT}; font-size: 12px; font-weight: 600;")
         row.addWidget(self._avatar_label, 0)
@@ -714,6 +722,20 @@ class Dashboard(QtWidgets.QWidget):
         return out
 
     # ------------------------------------------------------- live page refresh
+    @QtCore.Slot(str)
+    def recover_dictation(self, text):
+        """Last copy when insertion failed and History could not keep it."""
+        editor = QtWidgets.QPlainTextEdit(self)
+        # On top: Windows may open a background program's window behind yours.
+        editor.setWindowFlags(QtCore.Qt.Window | QtCore.Qt.WindowStaysOnTopHint)
+        editor.setAttribute(QtCore.Qt.WA_DeleteOnClose)
+        editor.setWindowTitle("Not inserted and not saved: copy this text before closing")
+        editor.setReadOnly(True)
+        editor.setPlainText(text)
+        editor.selectAll()
+        editor.resize(640, 400)
+        editor.show()
+
     @QtCore.Slot(str, str, float, bool)
     def on_result_recorded(self, raw, cleaned, duration_s, inserted):
         """A dictation just finished (wired to Bridge.result, already marshaled

@@ -11,12 +11,15 @@ by one re-entrant lock; every public method takes the lock, so concurrent
 add()/page()/stats() calls are serialized and safe.
 """
 
+import logging
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from rekounts.paths import history_path as _history_path
+
+log = logging.getLogger("rekounts.history")
 
 
 def default_history_path() -> Path:
@@ -39,11 +42,19 @@ def _to_local_date(iso_ts: str):
     return dt.astimezone().date()
 
 
+def _set_aside(path: Path) -> Path:
+    """Move a damaged database out of the way. Nothing is thrown away."""
+    kept = path.with_name(f"history-damaged-{datetime.now():%Y%m%d-%H%M%S}.db")
+    path.replace(kept)
+    return kept
+
+
 class History:
     """SQLite-backed store for dictation entries and the pronunciation dictionary."""
 
     def __init__(self, path: Path | None = None, enabled: bool = True):
         self.path = Path(path) if path else default_history_path()
+        self.temporary = str(self.path) == ":memory:"
         # Mutable so the app can flip it live when the user toggles the privacy
         # setting without rebuilding the store.
         self.enabled = enabled
@@ -52,10 +63,47 @@ class History:
         # A single connection shared across threads; the lock below serializes use.
         self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
-        self._init_db()
+        try:
+            self._init_db()
+        except sqlite3.Error:
+            self._conn.close()
+            raise
+
+    @classmethod
+    def for_app(cls, enabled, notify):
+        """The app's own History. Whatever state the file is in, the app starts."""
+        def opened():
+            history = cls(enabled=enabled)
+            try:
+                # SQLite can still accept inserts when the Hub's first page is
+                # unreadable. Check that without scanning the archive.
+                history.page()
+            except sqlite3.Error:
+                history.close()
+                raise
+            return history
+
+        try:
+            try:
+                return opened()
+            except sqlite3.OperationalError:      # in use, no access, disk full
+                raise
+            except sqlite3.DatabaseError:         # damaged: it will not get better
+                kept = _set_aside(default_history_path())
+                history = opened()
+                notify(f"History was damaged. A new one starts now; the old file is kept as {kept.name}.")
+                return history
+        except (OSError, sqlite3.Error) as error:
+            log.warning("history.db cannot be opened: %s", error)
+            notify("Cannot open history.db. History and dictionary changes will "
+                   "be lost on quit. Copy any needed text before closing Rekounts.")
+            return cls(":memory:", enabled=enabled)
 
     def _init_db(self):
         with self._lock:
+            # Deleted means gone. Without this SQLite only marks the place as
+            # free, and the words stay readable in the file.
+            self._conn.execute("PRAGMA secure_delete = ON")
             self._conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS entries (
@@ -78,6 +126,13 @@ class History:
                 """
             )
             self._conn.commit()
+            if not self._conn.execute("PRAGMA user_version").fetchone()[0]:
+                # Once, for what earlier versions deleted.
+                try:
+                    self._conn.execute("VACUUM")
+                    self._conn.execute("PRAGMA user_version = 1")
+                except sqlite3.OperationalError as error:     # in use, disk full
+                    log.warning("deleted words are wiped at the next start: %s", error)
 
     # ------------------------------------------------------------------ writes
     def add(self, raw: str, cleaned: str, duration_s: float,
@@ -96,25 +151,22 @@ class History:
             ts = ts.replace(tzinfo=timezone.utc)
         iso = ts.astimezone(timezone.utc).isoformat()
         wc = _word_count(cleaned) or _word_count(raw)
-        with self._lock:
+        with self._lock, self._conn:
             cur = self._conn.execute(
                 "INSERT INTO entries "
                 "(timestamp, raw_text, cleaned_text, duration_s, word_count, inserted) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (iso, raw, cleaned, float(duration_s or 0), wc, 1 if inserted else 0),
             )
-            self._conn.commit()
             return cur.lastrowid
 
     def delete(self, entry_id: int) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute("DELETE FROM entries WHERE id = ?", (entry_id,))
-            self._conn.commit()
 
     def clear_all(self) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute("DELETE FROM entries")
-            self._conn.commit()
 
     # ------------------------------------------------------------------- reads
     def page(self, offset: int = 0, limit: int = 50) -> list[dict]:
@@ -250,13 +302,12 @@ class History:
         word = (word or "").strip()
         if not word:
             return None
-        with self._lock:
+        with self._lock, self._conn:
             cur = self._conn.execute(
                 "INSERT INTO dictionary (word, sounds_like, created_at) "
                 "VALUES (?, ?, ?)",
                 (word, (sounds_like or "").strip(), _utc_now().isoformat()),
             )
-            self._conn.commit()
             return cur.lastrowid
 
     def dictionary_words(self) -> list[dict]:
@@ -295,10 +346,9 @@ class History:
         return [(r[0].strip(), r[1].strip()) for r in rows]
 
     def delete_dictionary_word(self, word_id: int) -> None:
-        with self._lock:
+        with self._lock, self._conn:
             self._conn.execute(
                 "DELETE FROM dictionary WHERE id = ?", (word_id,))
-            self._conn.commit()
 
     # -------------------------------------------------------------------- misc
     def close(self):

@@ -79,6 +79,23 @@ def test_legacy_mode_opens_on_start_closes_on_stop(fake_sd):
     assert stream.closed is True          # mic released on stop
 
 
+def test_stop_does_not_allocate_two_full_recordings(fake_sd):
+    import tracemalloc
+
+    recorder = AudioRecorder()
+    recorder.start()
+    for _ in range(60):
+        fake_sd.streams[-1].feed(16000)
+    tracemalloc.start()
+    try:
+        audio = recorder.stop()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert audio.shape == (60 * 16000,)
+    assert peak < audio.nbytes * 1.5
+
+
 def test_background_reads_include_preroll_and_never_consume_stop_audio(fake_sd):
     rec = AudioRecorder(preroll_seconds=0.5)
     rec.arm()

@@ -1,4 +1,6 @@
 import json
+import os
+import shutil
 from pathlib import Path
 
 from rekounts.paths import config_path as _config_path
@@ -167,6 +169,8 @@ def default_config_path() -> Path:
 class Config:
     def __init__(self, path: Path | None = None):
         self.path = Path(path) if path else default_config_path()
+        self.warning = None
+        self._unreadable = False
         self.data = self._load()
 
     def _load(self) -> dict:
@@ -177,26 +181,35 @@ class Config:
             if not isinstance(raw, dict):
                 raise ValueError("config root is not an object")
             merged = {**DEFAULTS, **raw}
-        except (FileNotFoundError, ValueError, json.JSONDecodeError, OSError):
+        except FileNotFoundError:
+            raw, merged = {}, dict(DEFAULTS)
+        except OSError:
+            # A temporary lock tells us nothing about the user's privacy choice.
+            self._unreadable = True
+            self.warning = "Cannot read settings. History is off. Restart to reload settings."
+            return dict(DEFAULTS, history_enabled=False)
+        except ValueError:
             # Never silently destroy a config we merely failed to parse: a
             # hand-edit with a stray comma is recoverable, an overwrite is not.
             self._backup_corrupt()
-            merged = dict(DEFAULTS)
-            self.data = merged
-            self.save()
-            return merged
+            self.warning = "Settings were damaged. Defaults restored with History off."
+            raw, merged = {}, dict(DEFAULTS, history_enabled=False)
         _migrate_hotkey(raw, merged)
         # backfill any missing keys (and migrations) and persist if changed
         if merged != raw:
             self.data = merged
-            self.save()
+            try:
+                self.save()
+            except OSError:
+                prefix = self.warning + " " if self.warning else ""
+                self.warning = prefix + "Could not save settings. Check disk space and permissions."
         return merged
 
     def _backup_corrupt(self):
         """Preserve an unparseable config file as config.json.bak (best-effort)."""
         try:
             if self.path.exists():
-                self.path.replace(self.path.with_name(self.path.name + ".bak"))
+                shutil.copyfile(self.path, self.path.with_name(self.path.name + ".bak"))
         except OSError:
             pass
 
@@ -207,5 +220,15 @@ class Config:
         self.data[key] = value
 
     def save(self):
+        if self._unreadable:
+            raise OSError(self.warning)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(self.data, indent=2), encoding="utf-8")
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        try:
+            with tmp.open("w", encoding="utf-8") as f:
+                f.write(json.dumps(self.data, indent=2))
+                f.flush()
+                os.fsync(f.fileno())
+            tmp.replace(self.path)
+        finally:
+            tmp.unlink(missing_ok=True)

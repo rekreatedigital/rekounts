@@ -324,6 +324,25 @@ def test_a_disabled_pad_refuses_to_open(pad):
 
 
 # -------------------------------------------------------------- persistence
+def test_startup_lock_cannot_turn_the_saved_note_into_a_blank_one(app, store, monkeypatch):
+    from pathlib import Path
+
+    store.save("<p>original</p>")
+    def locked(*args, **kwargs):
+        raise PermissionError("busy")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "read_text", locked)
+        pad = Scratchpad(store=store)
+    try:
+        pad.flush()  # app cleanup, after the lock has gone
+        assert "original" in ScratchpadStore(store.path).load()["html"]
+        pad.open_and_raise()
+        assert pad.edit.toPlainText() == "original"
+    finally:
+        pad.deleteLater()
+
+
 def test_the_note_survives_a_restart(app, store):
     first = Scratchpad(store=store)
     first.edit.setPlainText("remember this")
@@ -335,6 +354,16 @@ def test_the_note_survives_a_restart(app, store):
         assert "remember this" in second.edit.toPlainText()
     finally:
         second.deleteLater()
+
+
+def test_quit_without_an_edit_preserves_partial_note_for_recovery(app, store):
+    store.path.write_text('{"html":"some words')
+    pad = Scratchpad(store=store)
+    try:
+        pad.flush()
+        assert "some words" in store.path.read_text()
+    finally:
+        pad.deleteLater()
 
 
 def test_formatting_survives_a_restart(app, store):

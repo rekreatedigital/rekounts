@@ -54,7 +54,8 @@ class AppController:
                  on_error=None, on_notice=None, min_seconds=0.3, run_async=None,
                  on_state=None, on_result=None,
                  max_recording_seconds=0, filter_hallucinations=True,
-                 on_recording_ended=None, warn_before_seconds=30, clock=None):
+                 on_recording_ended=None, warn_before_seconds=30, clock=None,
+                 on_recover=None):
         self.recorder = recorder
         self.transcriber = transcriber
         self.cleaner = cleaner
@@ -76,6 +77,7 @@ class AppController:
         # succeeded, so the dashboard history captures dictation even when no text
         # field was focused. Fired from the processing thread; marshal to the UI.
         self.on_result = on_result or (lambda raw, cleaned, duration_s, inserted: None)
+        self.on_recover = on_recover
         # on_recording_ended(): fired the moment a recording leaves RECORDING for
         # ANY reason — a gesture stop, the overlay ✓/✕, or the auto-stop timer.
         # The hotkey gesture uses it to drop a stale latch (via external_stop) so
@@ -112,6 +114,12 @@ class AppController:
         self._cancelling = False
         self._missing_mic = None
         self._background = None
+        # The next dictation may start while the last text is still being
+        # written. It waits for the microphone, and its text for its turn.
+        self._mic_free = threading.Event()
+        self._mic_free.set()
+        self._last_done = threading.Event()
+        self._last_done.set()
         self.last_timings = {}
 
     # --- state notification -------------------------------------------------
@@ -241,15 +249,15 @@ class AppController:
     def _start_recording(self) -> bool:
         """Begin a recording. Returns True only if one actually started.
 
-        Returns False when the state machine refuses (we are still PROCESSING
-        the previous clip — IDLE is the only state RECORDING can be entered
-        from) or when the microphone failed. The hotkey gesture uses this to
-        avoid latching itself around a recording that never began.
+        Returns False when one is running already or when the microphone
+        failed. The hotkey gesture uses this to avoid latching itself around a
+        recording that never began.
         """
         if self._cancelling or not self.sm.to_recording():
             return False
         self._sync_state()
         try:
+            self._mic_free.wait(5)        # the last recording lets go of it first
             self.recorder.start()
             self._notify_mic_change()
             self._background = None
@@ -278,9 +286,16 @@ class AppController:
                 pass
             self.on_error(f"Microphone error: {e}")
             self._cancel_autostop()
-            self.sm.to_idle()
-            self._sync_state()
+            self._leave_recording()
             return False
+
+    def _leave_recording(self):
+        """No text will come of this one, but an earlier one may still be coming."""
+        if self._last_done.is_set():
+            self.sm.to_idle()
+        else:
+            self.sm.to_processing()
+        self._sync_state()
 
     def _notify_mic_change(self):
         # start() re-resolves the name and may recover a late virtual mic.
@@ -299,22 +314,25 @@ class AppController:
         with self._lifecycle_lock:
             if not self.sm.to_processing():
                 return
+            background, self._background = self._background, None
             prepared_at_stop_s = 0.0
-            if self._background is not None:
+            if background is not None:
                 # An in-flight decode can finish before _process even starts.
-                prepared_at_stop_s = self._background.completed_samples / 16000
-                self._background.stop()
+                prepared_at_stop_s = background.completed_samples / 16000
+                background.stop()
+            self._mic_free.clear()
+            before, self._last_done = self._last_done, threading.Event()
+            job = (background, prepared_at_stop_s, before, self._last_done)
             self._cancel_autostop()
             self._sync_state()
         # A gesture holds its lock across the controller call to serialize edges.
-        # Never take it back under the lifecycle lock. PROCESSING keeps a new
-        # recording from starting before its predecessor's latch is cleared.
+        # Never take it back under the lifecycle lock.
         self._notify_recording_ended()
         self.on_overlay_hide()
         if self.run_async:
-            self.run_async(lambda: self._process(prepared_at_stop_s))
+            self.run_async(lambda: self._process(*job))
         else:
-            self._process(prepared_at_stop_s)
+            self._process(*job)
 
     def cancel_recording(self):
         with self._lifecycle_lock:
@@ -346,11 +364,10 @@ class AppController:
         except Exception as e:
             log.warning("cancel: discarding audio failed: %s", e)
         self.on_overlay_hide()
-        # Cancel goes straight to IDLE. Refuse starts until external_stop has
-        # run, or this old notification could unlatch a brand-new recording.
+        # Refuse starts until external_stop has run, or this old notification
+        # could unlatch a brand-new recording.
         self._cancelling = True
-        self.sm.to_idle()
-        self._sync_state()
+        self._leave_recording()
 
     def toggle(self):
         if self.sm.state.name == "IDLE":
@@ -360,11 +377,14 @@ class AppController:
         # PROCESSING: ignore
 
     # --- heavy pipeline (runs off UI thread in production) ------------------
-    def _process(self, prepared_at_stop_s):
+    def _process(self, background, prepared_at_stop_s, before, done):
         started = time.perf_counter()
-        background, self._background = self._background, None
         try:
-            audio = self.recorder.stop()
+            try:
+                audio = self.recorder.stop()
+            finally:
+                self._mic_free.set()
+            before.wait()                 # texts arrive in the order they were said
             duration_s = self.recorder.duration(audio)
             if duration_s < self.min_seconds:
                 return
@@ -405,8 +425,11 @@ class AppController:
             if background is not None:
                 background.cancel()
             with self._lifecycle_lock:
-                self.sm.to_idle()
-                self._sync_state()
+                done.set()
+                # Unless the user is talking again, or another text is next.
+                if done is self._last_done and self.sm.state.name == "PROCESSING":
+                    self.sm.to_idle()
+                    self._sync_state()
 
     def _finish_final(self, raw, duration_s):
         # Suppress Whisper's phantom phrases on silence/noise. TWO gates, and
@@ -436,11 +459,19 @@ class AppController:
             return
         outcome = self.inserter.insert(cleaned)
         inserted = _insertion_succeeded(outcome)
-        if not inserted:
+        # Only promise History after the commit. False means saving was off,
+        # while legacy callbacks return None after handling the result.
+        try:
+            saved = self.on_result(raw, cleaned, duration_s, inserted) is not False
+        except Exception as error:
+            saved = False
+            log.warning("History write failed (%s)", type(error).__name__)
+            if inserted:
+                self.on_error("Text sent, but could not save it to History.")
+        if not inserted and not saved and self.on_recover:
+            self.on_recover(cleaned)
+        elif not inserted and saved:
             self.on_notice(self._undelivered_notice(outcome))
-        # Fire AFTER insertion regardless of outcome: the history is the safety
-        # net when the cursor wasn't in a text field.
-        self.on_result(raw, cleaned, duration_s, inserted)
 
     def _undelivered_notice(self, outcome) -> str:
         """Wording for a dictation that did not reach the cursor.

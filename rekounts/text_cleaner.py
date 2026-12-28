@@ -45,6 +45,7 @@ def _phrase_alternation(phrases):
 
 # An ellipsis marks a hesitation pause, not a sentence end ("uh... maybe").
 _ELLIPSIS = re.compile(r"\.{2,}|…")
+_NONSPACE = re.compile(r"\S")
 
 # A filler plus the punctuation stranded around it: lead is the separator it
 # hides behind ("I think, um, ..."), trail is what it drags along ("Um, ..." /
@@ -134,14 +135,17 @@ def _drop_filler(m):
     if lead:
         if hard:
             return hard[-1]
-        if not m.string[m.end():].strip():
+        if not _NONSPACE.search(m.string, m.end()):
             return ""
         if lead[0] == "," and trail.strip() == "," and not _keeps_comma(m):
             return " "
         return lead
-    before = m.string[:m.start()].rstrip()
-    if hard and before and before[-1] not in ".!?…":
-        return hard[-1]
+    if hard:
+        i = m.start() - 1
+        while i >= 0 and m.string[i].isspace():
+            i -= 1
+        if i >= 0 and m.string[i] not in ".!?…":
+            return hard[-1]
     return m.groupdict().get("bos") or ""
 
 
@@ -205,10 +209,10 @@ def _repeat_length(out, tokens, i):
 # A comma can be stranded against the next word ("hello ,world").
 # Preserve prefixes such as :hover and !enabled.
 _STRANDED_PUNCTUATION = re.compile(
-    r"\s+(,(?=[^\W\d_])|[,!?;:](?=\s|$|[\"'\u201d\u2019)]))")
+    r"(?<!\s)\s+(,(?=[^\W\d_])|[,!?;:](?=\s|$|[\"'\u201d\u2019)]))")
 # Whitespace before a lone period. ".5" and "..." start with one on purpose,
 # and so do the names below, so those are decided in _attach_period.
-_STRANDED_PERIOD = re.compile(r"\s+\.(?![.\d/\\])(\w*)")
+_STRANDED_PERIOD = re.compile(r"(?<!\s)\s+\.(?![.\d/\\])(\w*)")
 _DOT_NAMES = frozenset("""
     env gitignore gitattributes dockerignore npmrc nvmrc bashrc zshrc profile
     htaccess editorconfig prettierrc eslintrc babelrc vscode github cursor claude
@@ -298,9 +302,11 @@ def build_replacements(pairs):
     entries = sorted(cleaned.values(), key=lambda p: len(p[0]), reverse=True)
     # Whitespace inside a phrase matches any run of whitespace, so "sounds like"
     # still matches a transcript that came out as "sounds  like".
-    alts = [f"(?P<{_GROUP}{i}>" + r"\s+".join(re.escape(w) for w in heard.split()) + ")"
+    # Mark only the winning rule. Opening a capture before every failed
+    # alternative makes the regex engine repeatedly clear earlier group slots.
+    alts = [r"\s+".join(re.escape(w) for w in heard.split()) + rf"(?!\w)(?P<{_GROUP}{i}>)"
             for i, (heard, _) in enumerate(entries)]
-    pattern = re.compile(r"(?<!\w)(?:" + "|".join(alts) + r")(?!\w)", re.IGNORECASE)
+    pattern = re.compile(r"(?<!\w)(?:" + "|".join(alts) + ")", re.IGNORECASE)
     lookup = {f"{_GROUP}{i}": correct for i, (_, correct) in enumerate(entries)}
     return pattern, lookup
 
@@ -329,6 +335,11 @@ def _apply_case(matched: str, correct: str) -> str:
     return correct
 
 
+# The models can write any byte. In a chat box a line break sends the message, in
+# a terminal it runs what was said so far.
+_INVISIBLE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+
+
 class TextCleaner:
     def __init__(self, strip_fillers=True, auto_capitalize=True, fix_punctuation_spacing=True,
                  collapse_repeats=False, strip_discourse_fillers=False,
@@ -344,7 +355,7 @@ class TextCleaner:
         self.replacements_provider = replacements_provider
 
     def clean(self, text: str) -> str:
-        text = (text or "").strip()
+        text = _INVISIBLE.sub(" ", text or "").strip()
         if not text:
             return ""
         # First, before anything else touches the words: a misheard form may

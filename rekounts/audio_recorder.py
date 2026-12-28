@@ -224,7 +224,7 @@ class AudioRecorder:
         frames = self._end_capture()
         if not frames:
             return np.zeros(0, dtype="float32")
-        return np.concatenate(frames, axis=0).flatten()
+        return np.concatenate(frames, axis=None)
 
     def read_frames(self, offset: int):
         """Snapshot new immutable capture blocks for background transcription.

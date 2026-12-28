@@ -15,8 +15,13 @@ from rekounts.history import History
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+QtCore = pytest.importorskip("PySide6.QtCore")
 
-from rekounts.ui.dashboard import Dashboard  # noqa: E402 (after importorskip)
+from rekounts.ui.dashboard import (  # noqa: E402 (after importorskip)
+    Dashboard,
+    DictationPage,
+    DictionaryPage,
+)
 from rekounts.ui.settings_page import SettingsPage  # noqa: E402
 
 
@@ -45,6 +50,24 @@ def hub(app, tmp_path, monkeypatch):
     history.close()
 
 
+# ============================================= words are shown as they were said
+@pytest.mark.parametrize("said", [
+    "If a <b and c> d then stop.",       # the page showed "If a d then stop."
+    "<b>Bold</b> move",
+    '<img src="//some.server/pixel.png"> hello',
+])
+def test_a_dictation_is_never_read_as_web_code(hub, said):
+    pages = hub.findChild(DictationPage), hub.findChild(DictionaryPage)
+    pages[0].history.add(said, said, 1.0)
+    pages[0].history.add_dictionary_word(said, said)
+    for page in pages:
+        page.refresh()
+    shown = [w for page in pages
+             for w in page.findChildren(QtWidgets.QLabel) if said in w.text()]
+    assert len(shown) == 3               # the dictation, the word, "sounds like"
+    assert {w.textFormat() for w in shown} == {QtCore.Qt.PlainText}
+
+
 # ============================================================ wiring contract
 def test_constructor_signature_matches_the_contract():
     params = list(inspect.signature(Dashboard.__init__).parameters)
@@ -71,6 +94,18 @@ def test_open_and_raise_keeps_the_current_page(hub):
     hub.show_page(1)
     hub.open_and_raise()
     assert hub.stack.currentIndex() == 1
+
+
+def test_unsaved_dictation_is_selectable_plain_text_in_its_own_window(hub):
+    text = "<b>draft</b> " * 10000
+    hub.recover_dictation(text)
+    editor = hub.findChild(QtWidgets.QPlainTextEdit)
+    assert editor.isVisible() and editor.isReadOnly()
+    assert editor.toPlainText() == text
+    assert "copy" in editor.windowTitle().lower()
+    assert editor.windowFlags() & QtCore.Qt.WindowStaysOnTopHint
+    assert editor.textCursor().selectedText() == text
+    editor.close()
 
 
 def test_settings_is_a_page_not_a_second_window(hub):
@@ -126,6 +161,26 @@ def test_result_refreshes_the_visible_dictation_page(hub):
     # page switch.
     hub.on_result_recorded("hello world", "Hello world.", 1.0, True)
     assert any(e.get("cleaned_text") == "Hello world." for e in dict_page._loaded)
+
+
+def test_copy_feedback_expires_safely_if_history_refreshes(hub, monkeypatch):
+    import sys
+    from unittest.mock import Mock
+    from PySide6 import QtCore
+
+    monkeypatch.setattr(QtWidgets.QApplication, "clipboard", Mock())
+    schedule = QtCore.QTimer.singleShot
+    monkeypatch.setattr(QtCore.QTimer, "singleShot", lambda delay, *args: schedule(0, *args))
+    errors = []
+    monkeypatch.setattr(sys, "excepthook", lambda *args: errors.append(args[1]))
+    page = hub.pages[0][1]
+    page.history.add("text", "Text", 1)
+    page.refresh()
+    next(b for b in page.findChildren(QtWidgets.QPushButton) if b.text() == "Copy").click()
+    page.refresh()
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    QtCore.QCoreApplication.processEvents()
+    assert not errors
 
 
 def test_result_refreshes_the_visible_insights_page(hub):

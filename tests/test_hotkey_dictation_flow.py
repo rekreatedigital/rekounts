@@ -164,11 +164,9 @@ def wire_deferred(clip_seconds=0.5):
     return gesture, ctrl, rec, trans, inserted, pending, clock, sched
 
 
-def test_tap_while_processing_does_not_latch_hands_free():
-    # Reviewed desync: a tap that lands while the previous clip is still being
-    # transcribed was refused by the state machine, but the gesture latched
-    # anyway — a double-tap reached HANDS_FREE with the mic closed, so the next
-    # tap was swallowed "stopping" a recording that never existed.
+def test_double_tap_while_processing_records_hands_free():
+    # A press used to be refused while the previous clip was being transcribed.
+    # Now every gesture works at any time.
     gesture, ctrl, rec, trans, inserted, pending, clock, sched = wire_deferred()
 
     gesture.key_down(); clock.advance(1.0); gesture.key_up()   # a real hold
@@ -179,18 +177,18 @@ def test_tap_while_processing_does_not_latch_hands_free():
     clock.advance(0.1)
     gesture.key_down(); clock.advance(0.1); gesture.key_up()
 
-    assert gesture.state == "IDLE"
-    assert not gesture.is_recording()
-    assert ctrl.sm.state == DictationState.PROCESSING          # untouched
-
-    # Once the model finishes, the very next gesture records normally.
-    pending.pop(0)()
-    assert ctrl.sm.state == DictationState.IDLE
-    gesture.key_down()
+    assert gesture.state == "HANDS_FREE"
     assert ctrl.sm.state == DictationState.RECORDING
+
+    # The first text arrives in between and changes nothing about that.
+    pending.pop(0)()
+    assert inserted == ["Ambient noise"]
+    assert (gesture.state, ctrl.sm.state) == ("HANDS_FREE", DictationState.RECORDING)
     clock.advance(1.0)
-    gesture.key_up()
-    assert len(pending) == 1
+    gesture.key_down(); gesture.key_up()                       # a tap ends it
+    pending.pop(0)()
+    assert inserted == ["Ambient noise"] * 2
+    assert (gesture.state, ctrl.sm.state) == ("IDLE", DictationState.IDLE)
 
 
 def test_double_tap_hands_free_then_tap_transcribes():

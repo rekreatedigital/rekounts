@@ -278,6 +278,20 @@ def test_waits_for_modifiers_then_pastes():
     assert be.pastes == 1
 
 
+def test_a_text_waits_while_the_hotkey_is_held_for_the_next_one():
+    # Ctrl+V with the Windows key held is another shortcut: the text was gone.
+    # And letting go takes a moment, one key after the other.
+    be, start = FakeBackend(), time.monotonic()
+    held, talking = start + 0.2, start + 0.15
+    be.modifiers_down = lambda: time.monotonic() < held
+    sent, paste = [], be.send_paste
+    be.send_paste = lambda: (sent.append(time.monotonic()), paste())
+    ins = TextInserter(restore_delay=0, modifier_timeout=0.1, backend=be,
+                       still_dictating=lambda: time.monotonic() < talking)
+    assert ins.insert("hello") == InsertResult.PASTED
+    assert sent[0] >= held
+
+
 def test_modifier_timeout_still_proceeds():
     # modifiers never release; with a 0.2s timeout we proceed (best effort)
     be = FakeBackend()

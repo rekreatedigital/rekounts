@@ -1,5 +1,8 @@
 faster-whisper==1.0.3
-certifi>=2024.7.4
+# faster-whisper imports requests without asking for it. huggingface-hub used to
+# bring it along; since its 1.0 a fresh install could not start the app.
+requests>=2.33.0
+certifi>=2026.10.18
 # Resolve the same native speech stack on both Mac architectures. In particular,
 # newer ONNX Runtime releases no longer all provide Intel Mac wheels.
 ctranslate2==4.8.1; sys_platform == 'darwin'

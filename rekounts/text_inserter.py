@@ -734,6 +734,15 @@ class _Win32Backend:
             wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
         self._user32.GetWindowThreadProcessId.restype = wintypes.DWORD
 
+        # Memory handles are as wide as a pointer; ctypes would cut them in half.
+        for name, result, *args in (
+                ("GlobalAlloc", wintypes.HGLOBAL, wintypes.UINT, ctypes.c_size_t),
+                ("GlobalLock", wintypes.LPVOID, wintypes.HGLOBAL),
+                ("GlobalUnlock", wintypes.BOOL, wintypes.HGLOBAL),
+                ("GlobalFree", wintypes.HGLOBAL, wintypes.HGLOBAL)):
+            call = getattr(self._kernel32, name)
+            call.restype, call.argtypes = result, args
+
         try:
             import win32clipboard
             self._clip = win32clipboard
@@ -935,12 +944,42 @@ class _Win32Backend:
                 if fmt in _SKIP_CLIPBOARD_FORMATS:
                     continue
                 try:
-                    data[fmt] = self._clip.GetClipboardData(fmt)
+                    data[fmt] = self._clip.GetGlobalMemory(
+                        self._clip.GetClipboardDataHandle(fmt))
                 except Exception:
                     pass  # some formats can't be read by value; skip them
         finally:
             self._clip.CloseClipboard()
         return data
+
+    def _put(self, fmt, data):
+        """Put one kind of data on the (open) clipboard, byte for byte.
+
+        pywin32 would allocate the memory for us, but it first tries to read a
+        number in what it is given and uses that as an address. A phone number,
+        dictated or merely copied beforehand, killed the app without a word.
+        """
+        handle = self._kernel32.GlobalAlloc(0x0002, len(data))   # GMEM_MOVEABLE
+        memory = handle and self._kernel32.GlobalLock(handle)
+        if not memory:
+            raise MemoryError("no memory for the clipboard")
+        self._ctypes.memmove(memory, data, len(data))
+        self._kernel32.GlobalUnlock(handle)
+        try:
+            self._clip.SetClipboardData(fmt, handle)     # Windows owns it from here
+        except Exception:
+            self._kernel32.GlobalFree(handle)
+            raise
+
+    def _keep_out_of_history(self):
+        """Mark what is on the (open) clipboard as private. Windows then leaves
+        it out of the clipboard history (Win+V) and does not send it to the
+        user's other devices. Pasting works as always."""
+        try:
+            self._put(self._clip.RegisterClipboardFormat(
+                "ExcludeClipboardContentFromMonitorProcessing"), b"1")
+        except Exception:
+            log.warning("could not keep the dictation out of the clipboard history")
 
     def restore_clipboard(self, snapshot):
         if snapshot is None or self._clip is None:
@@ -951,9 +990,11 @@ class _Win32Backend:
             self._clip.EmptyClipboard()
             for fmt, val in snapshot.items():
                 try:
-                    self._clip.SetClipboardData(fmt, val)
+                    self._put(fmt, val)
                 except Exception:
                     pass  # best-effort per format
+            if snapshot:
+                self._keep_out_of_history()     # it is in there already
         finally:
             self._clip.CloseClipboard()
 
@@ -964,7 +1005,8 @@ class _Win32Backend:
             raise RuntimeError("could not open clipboard")
         try:
             self._clip.EmptyClipboard()
-            self._clip.SetClipboardData(CF_UNICODETEXT, text)
+            self._put(CF_UNICODETEXT, (text + "\0").encode("utf-16-le", "surrogatepass"))
+            self._keep_out_of_history()
         finally:
             self._clip.CloseClipboard()
 
@@ -1140,17 +1182,21 @@ class TextInserter:
         keys set by hand; see the module docstring's table.
     backend:
         Injectable platform backend (for tests). Defaults to the platform backend.
+    still_dictating:
+        Callable -> bool: the user is talking again. The hotkey may be held for
+        that, so the text waits for as long as it takes.
     """
 
     def __init__(self, mode="paste", restore_delay=0.2, *, key_delay=0.0,
                  modifier_timeout=2.0, on_notice=None, backend=None,
-                 long_text_via_paste=True):
+                 long_text_via_paste=True, still_dictating=None):
         self.mode = mode
         self.long_text_via_paste = long_text_via_paste
         self.restore_delay = restore_delay
         self.key_delay = key_delay
         self.modifier_timeout = modifier_timeout
         self.on_notice = on_notice
+        self.still_dictating = still_dictating or (lambda: False)
         self.backend = backend if backend is not None else _make_backend()
 
     # -- public -------------------------------------------------------------
@@ -1241,7 +1287,9 @@ class TextInserter:
         deadline = started + limit
         released = True
         while self.backend.modifiers_down():
-            if time.monotonic() >= deadline:
+            if self.still_dictating():
+                deadline = time.monotonic() + limit
+            elif time.monotonic() >= deadline:
                 log.warning("modifiers still held after %.2fs of waiting", limit)
                 released = False
                 break

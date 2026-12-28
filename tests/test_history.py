@@ -1,3 +1,4 @@
+import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -34,6 +35,117 @@ def test_add_returns_id_and_counts_words_from_cleaned(store):
     rid = store.add("um four words here roughly", "four words here", 1.0)
     assert isinstance(rid, int)
     assert store.page(0, 1)[0]["word_count"] == 3
+
+
+def test_locked_commit_does_not_leave_a_phantom_history_entry(store):
+    # Another reader permits INSERT but prevents the exclusive COMMIT.
+    reader = sqlite3.connect(store.path)
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM entries").fetchall()
+        store._conn.execute("PRAGMA busy_timeout=0")
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            store.add("first", "First", 1)
+        assert store.count() == 0
+    finally:
+        reader.close()
+    store.add("second", "Second", 1)
+    assert [r["cleaned_text"] for r in store.page()] == ["Second"]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_a_damaged_history_is_kept_aside_and_a_new_one_starts(tmp_path, enabled, monkeypatch):
+    path = tmp_path / "history.db"
+    path.write_bytes(b"SQLite format 3\0truncated")
+    monkeypatch.setattr("rekounts.history.default_history_path", lambda: path)
+    notices = []
+    history = History.for_app(enabled, notices.append)
+    history.add("draft", "Draft", 1, inserted=False)
+    history.close()
+
+    [kept] = tmp_path.glob("history-damaged-*.db")
+    assert kept.read_bytes() == b"SQLite format 3\0truncated"
+    assert kept.name in notices[0]
+    # One notice, and from then on it is an ordinary History again.
+    history = History.for_app(enabled, notices.append)
+    assert (history.count(), history.temporary, len(notices)) == (int(enabled), False, 1)
+    history.close()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_a_history_that_cannot_be_opened_still_lets_the_app_start(tmp_path, enabled, monkeypatch):
+    path = tmp_path / "history.db"
+    path.mkdir()                                  # as unreachable as a locked file
+    monkeypatch.setattr("rekounts.history.default_history_path", lambda: path)
+    notices = []
+    history = History.for_app(enabled, notices.append)
+    try:
+        assert "lost on quit" in notices[0]
+        history.add("draft", "Draft", 1, inserted=False)
+        assert history.count() == int(enabled)
+        assert history.dictionary_words() == []
+    finally:
+        history.close()
+    assert path.is_dir()                          # not set aside: it is not damaged
+
+
+def test_deleted_words_are_gone_from_the_file(store):
+    store.add("alphaword " * 300, "alphaword " * 300, 1)      # spans several pages
+    store.add("betaword", "betaword", 1)
+    store.add_dictionary_word("gammaword")
+    store.delete(1)
+    assert b"alphaword" not in store.path.read_bytes()
+    store.clear_all()
+    store.delete_dictionary_word(1)
+    left = store.path.read_bytes()
+    assert b"betaword" not in left and b"gammaword" not in left
+
+
+def test_words_deleted_before_the_update_are_wiped_once(tmp_path):
+    path = tmp_path / "history.db"
+    History(path).close()
+    older = sqlite3.connect(path)                 # what earlier versions did
+    older.execute("PRAGMA user_version = 0")
+    older.execute("INSERT INTO entries(timestamp, cleaned_text) VALUES ('2026-01-01', 'oldword')")
+    older.execute("INSERT INTO entries(timestamp, cleaned_text) VALUES ('2026-01-02', 'kept')")
+    older.commit()
+    older.execute("PRAGMA secure_delete = OFF")
+    older.execute("DELETE FROM entries WHERE cleaned_text = 'oldword'")
+    older.commit()
+    older.close()
+    assert b"oldword" in path.read_bytes()
+
+    store = History(path)
+    assert b"oldword" not in path.read_bytes()
+    assert [r["cleaned_text"] for r in store.page()] == ["kept"]
+    assert store._conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    store.close()
+
+
+def test_damaged_recent_page_cannot_hide_a_new_undelivered_entry(tmp_path, monkeypatch):
+    path = tmp_path / "history.db"
+    monkeypatch.setattr("rekounts.history.default_history_path", lambda: path)
+    original = History(path)
+    size = original._conn.execute("PRAGMA page_size").fetchone()[0]
+    with original._conn as db:
+        db.executemany("INSERT INTO entries(timestamp, cleaned_text) VALUES (?, ?)",
+                       [("2026-01-01", "draft " * 100)] * 40)
+    original.close()
+    # Leave the schema and final leaf intact so both open and INSERT still work.
+    data = path.read_bytes()
+    last = data.rfind(b"draft ") // size
+    with path.open("r+b") as f:
+        f.seek((last - 1) * size)
+        f.write(bytes(size))
+
+    notices = []
+    h = History.for_app(True, notices.append)
+    try:
+        h.add("new", "New", 1, inserted=False)
+        assert h.page()[0]["cleaned_text"] == "New"
+        assert notices
+    finally:
+        h.close()
 
 
 def test_word_count_falls_back_to_raw_when_cleaned_empty(store):

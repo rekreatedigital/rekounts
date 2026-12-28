@@ -9,6 +9,7 @@ import faulthandler
 import logging
 import sys
 import threading
+import types
 
 import pytest
 
@@ -19,6 +20,53 @@ from rekounts.__main__ import (ModelReloadGate, NotificationBuffer,
                                   _dictionary_providers, _make_sounds,
                                   _NullSounds, setup_logging)
 from rekounts.hotkey_manager import HotkeyManager
+
+
+def test_temporary_history_does_not_count_as_a_durable_recovery_copy(tmp_path, monkeypatch):
+    from types import CellType, CodeType, FunctionType
+    from unittest.mock import Mock
+    from rekounts.history import History
+
+    db = tmp_path / "history.db"
+    db.mkdir()                                    # cannot be opened as a file
+    monkeypatch.setattr("rekounts.history.default_history_path", lambda: db)
+    history = History.for_app(True, Mock())
+    try:
+        cells = {"bridge": CellType(Mock()), "history": CellType(history)}
+        code = next(c for c in app_main._run.__code__.co_consts
+                    if isinstance(c, CodeType) and c.co_name == "record_result")
+        record = FunctionType(code, vars(app_main), closure=tuple(cells[k] for k in code.co_freevars))
+        assert record("word", "Word", 1.0, False) is False
+        assert history.page()[0]["cleaned_text"] == "Word"
+    finally:
+        history.close()
+
+
+def test_quitting_lets_the_last_dictation_arrive():
+    # Quit right after letting go of the key: the text was on its way and gone.
+    calls, state = [], types.SimpleNamespace(name="RECORDING")
+
+    def process_events():
+        calls.append("events")
+        if len(calls) == 3:
+            state.name = "IDLE"
+
+    def stop():
+        calls.append("stop")
+        state.name = "PROCESSING"
+
+    controller = types.SimpleNamespace(
+        stop_recording=stop, sm=types.SimpleNamespace(state=state))
+    app_main._finish_last_dictation(controller, process_events)
+    # The final round delivers words that were still queued for the note pad.
+    assert calls == ["stop", "events", "events", "events"]
+
+
+def test_quitting_does_not_wait_forever():
+    controller = types.SimpleNamespace(
+        stop_recording=lambda: None,
+        sm=types.SimpleNamespace(state=types.SimpleNamespace(name="PROCESSING")))
+    app_main._finish_last_dictation(controller, lambda: None, limit=0.05)
 
 
 @pytest.fixture
@@ -558,6 +606,21 @@ def test_the_diagnostics_sentence_matches_the_real_delivery():
                                      cfg["long_text_via_paste"])
         says_typed = "types literally" in sentence
         assert says_typed is (outcome == InsertResult.TYPED), (cfg, sentence)
+
+
+def test_the_speech_runtime_may_not_report_how_it_is_used(monkeypatch):
+    # Microsoft's official Windows builds have usage events switched ON: five
+    # short dictations handed 1,863 of them to Windows' own diagnostics.
+    # Rekounts promises no telemetry.
+    calls = []
+    runtime = types.ModuleType("onnxruntime")
+    runtime.disable_telemetry_events = lambda: calls.append("off")
+    whisper = types.ModuleType("faster_whisper")
+    whisper.vad = object()
+    monkeypatch.setitem(sys.modules, "onnxruntime", runtime)
+    monkeypatch.setitem(sys.modules, "faster_whisper", whisper)
+    app_main.load_native_libraries()
+    assert calls == ["off"]
 
 
 def test_a_speech_library_that_does_not_load_is_not_a_dead_app(monkeypatch, caplog):

@@ -204,6 +204,30 @@ def test_a_corrupted_download_is_rejected_not_installed(tmp_path, fake_manifest,
     assert not models.is_installed("testmodel", tmp_path)
 
 
+def test_a_download_without_an_end_does_not_fill_the_disk(tmp_path, fake_manifest,
+                                                          monkeypatch):
+    served = []
+
+    class Endless:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, size):
+            served.append(size)
+            assert len(served) < 50, "still reading"
+            return b"X" * size
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: Endless())
+    monkeypatch.setattr(models.time, "sleep", lambda *_: None)
+    with pytest.raises(RuntimeError):
+        models.download_model("testmodel", fake_manifest, tmp_path / "testmodel")
+
+
 def test_download_retries_a_transient_network_failure(tmp_path, fake_manifest, served,
                                                       monkeypatch):
     monkeypatch.setattr(models.time, "sleep", lambda *_: None)
@@ -404,6 +428,24 @@ def test_ensure_is_a_no_op_once_installed(tmp_path, fake_manifest, served):
     calls = len(served["urls"])
     models.ensure_model("testmodel", root=root)          # second launch
     assert len(served["urls"]) == calls, "a warm start must not re-fetch"
+
+
+def test_install_retries_a_temporary_lock_on_the_verified_part(
+        tmp_path, fake_manifest, served, monkeypatch):
+    replace = models.os.replace
+    attempts = []
+
+    def busy_once(source, target):
+        attempts.append(target)
+        if len(attempts) == 1:
+            raise PermissionError("file in use")
+        replace(source, target)
+
+    monkeypatch.setattr(models.os, "replace", busy_once)
+    monkeypatch.setattr(models.time, "sleep", lambda _: None)
+    models.download_model("testmodel", fake_manifest, tmp_path / "testmodel")
+    assert models.is_installed("testmodel", tmp_path)
+    assert len(served["urls"]) == len(BLOBS)
 
 
 def test_an_unknown_model_raises_rather_than_guessing(tmp_path):

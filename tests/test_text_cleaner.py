@@ -1,9 +1,25 @@
+import time
+
 from rekounts.text_cleaner import TextCleaner
 
 
 def test_strips_filler_words():
     c = TextCleaner(strip_fillers=True, auto_capitalize=False, fix_punctuation_spacing=False)
     assert c.clean("um so uh this is a test") == "so this is a test"
+
+
+def test_filler_removal_copies_only_local_context():
+    class Measured(str):
+        copied = 0
+
+        def __getitem__(self, key):
+            part = super().__getitem__(key)
+            self.copied += len(part)
+            return part
+
+    text = Measured("I think, um, we agree uh. " * 500)
+    assert TextCleaner()._strip_fillers(text).count("we agree") == 500
+    assert text.copied < 4 * len(text)
 
 
 def test_filler_stripping_is_case_insensitive_and_word_bounded():
@@ -20,6 +36,13 @@ def test_auto_capitalize_first_letter_and_after_period():
 def test_fix_punctuation_spacing():
     c = TextCleaner(strip_fillers=False, auto_capitalize=False, fix_punctuation_spacing=True)
     assert c.clean("hello ,world .yes") == "hello, world. yes"
+
+
+def test_spacing_does_not_rescan_a_long_gap_at_each_character():
+    c = TextCleaner(strip_fillers=False, auto_capitalize=False)
+    started = time.process_time()
+    assert c.clean("hello" + " " * 20000 + "world .") == "hello world."
+    assert time.process_time() - started < 0.5
 
 
 def test_all_toggles_off_only_trims():

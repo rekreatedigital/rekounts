@@ -93,7 +93,7 @@ This replaced the old restart-on-save, which raced the single-instance mutex.
 | `config.py` | `Config` + `DEFAULTS`; loads/saves `config.json`, backfills missing keys, recovers from corruption, migrates the legacy `ptt_hotkey` into the unified `hotkey` |
 | `controller.py` | `AppController` — orchestrates recording, background preparation and final delivery; drives the state machine; emits `on_state` / `on_result` |
 | `incremental.py` | One background worker per dictation; prepares finished stretches while you talk and decodes only the rest on stop. Whisper is cut at confirmed pauses after about 15 seconds; an engine with `overlap_samples` can be cut anywhere, every 20 seconds. No partial insertion or disk I/O |
-| `state_machine.py` | `StateMachine` over `IDLE → RECORDING → PROCESSING → IDLE` (rejects illegal transitions) |
+| `state_machine.py` | `StateMachine` over `IDLE → RECORDING → PROCESSING → IDLE` (rejects illegal transitions); a new `RECORDING` may start while the last text is still `PROCESSING` |
 | `audio_recorder.py` | `AudioRecorder` — 16 kHz mono capture via `sounddevice`; optional pre-roll ring buffer; live level |
 | `audio_utils.py` | `rms_level`, `normalize_gain` — pure-numpy audio helpers (gain-boost quiet mics) |
 | `device_utils.py` | `list_microphones()` — the canonical mic list (one entry per endpoint, full names, DirectSound-only); resolve a saved mic **name** → device index; RMS thresholds for the mic Test button |
@@ -173,6 +173,12 @@ release / tap
                                         safety net)
   → [PROCESSING → IDLE]
 ```
+
+**Talking on.** A press during `PROCESSING` starts the next recording at once.
+It waits only until the last one has let go of the microphone, and its text until
+the text before it has arrived, so everything lands in the order it was said. A
+finished text also waits while the hotkey is held for the next one: `Ctrl+V` with
+the Windows key down is a different shortcut. Quitting lets the last text arrive.
 
 Background preparation uses the selected model, language, beam width and
 dictionary. It never forces a cut in continuous speech. The detector scans a

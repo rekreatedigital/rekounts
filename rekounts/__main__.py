@@ -4,6 +4,7 @@ import logging
 import os
 import sys
 import threading
+import time
 import traceback
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -338,7 +339,10 @@ def load_native_libraries():
     may be picked in Settings at any time, long after Qt is up, so both go first.
     """
     try:
-        import onnxruntime  # noqa: F401
+        import onnxruntime
+        # Microsoft's builds report how they are used to Windows, which may pass
+        # it on. Off before the first model loads: Rekounts promises no telemetry.
+        onnxruntime.disable_telemetry_events()
         from faster_whisper import vad  # noqa: F401  (brings ctranslate2 along)
     except (ImportError, OSError):
         # Loading a model will say so where the user can see it. Dying here,
@@ -705,7 +709,7 @@ def _apply_preroll(recorder, enabled, seconds, is_recording):
     return True
 
 
-def _build_inserter(cfg):
+def _build_inserter(cfg, still_dictating=None):
     """Build the TextInserter the app inserts with, from config.
 
     One place, because it is built twice (startup and every Save) and the two
@@ -713,7 +717,8 @@ def _build_inserter(cfg):
     """
     return TextInserter(
         mode=cfg.get("insertion_mode"),
-        long_text_via_paste=bool(cfg.get("long_text_via_paste")))
+        long_text_via_paste=bool(cfg.get("long_text_via_paste")),
+        still_dictating=still_dictating)
 
 
 def _show_fatal_dialog(tb: str):
@@ -857,6 +862,17 @@ def main():
         sys.exit(1)
 
 
+def _finish_last_dictation(controller, process_events, limit=20.0):
+    """Quit means "after this": what was just said still reaches the cursor and
+    History. Bounded, so a stuck transcription cannot keep the app alive."""
+    controller.stop_recording()
+    give_up = time.monotonic() + limit
+    while controller.sm.state.name != "IDLE" and time.monotonic() < give_up:
+        time.sleep(0.02)
+        process_events()
+    process_events()          # words for the note pad may still be in its queue
+
+
 def _run():
     # Checked before our own mutex: an old TalkativeAI in the tray is invisible
     # to the renamed mutex, and the two would fight over the hotkey. Exiting with
@@ -883,12 +899,14 @@ def _run():
     # notifications would otherwise have nowhere to go. Buffered here, replayed
     # the moment the tray attaches.
     notices = NotificationBuffer()
+    if cfg.warning:
+        notices.deliver(cfg.warning)
 
     # Dictionary providers are wired into every Transcriber/TextCleaner built
     # below. They read the History, which needs Qt-free construction — History
     # imports only sqlite3, so it is safe to build here, before Qt.
     from rekounts.history import History
-    history = History(enabled=bool(cfg.get("history_enabled")))
+    history = History.for_app(bool(cfg.get("history_enabled")), notices.deliver)
     hotwords_provider, replacements_provider = _dictionary_providers(history)
 
     # Everything the transcriber needs that the user can change at runtime is
@@ -1038,7 +1056,10 @@ def _run():
             recorder.arm()
         except Exception as e:
             log.warning("pre-roll arm failed (non-fatal): %s", e)
-    inserter = _build_inserter(cfg)
+    def still_dictating():
+        return controller.is_recording()
+
+    inserter = _build_inserter(cfg, still_dictating)
 
     # 2) Now it is safe to import and initialize Qt.
     from PySide6 import QtCore, QtWidgets
@@ -1058,6 +1079,7 @@ def _run():
         # marshal them onto the Qt GUI thread.
         state = QtCore.Signal(str)              # "idle" | "recording" | "processing"
         result = QtCore.Signal(str, str, float, bool)  # raw, cleaned, duration_s, inserted
+        recover = QtCore.Signal(str)
         notify = QtCore.Signal(str)
 
         def __init__(self, notices):
@@ -1103,12 +1125,19 @@ def _run():
     # exactly why the pending state goes here and not (only) to a toast.
     if hasattr(overlay, "set_pending"):
         pending.sinks.append(overlay.set_pending)
+    if history.temporary:
+        pending.set("history", "History and dictionary changes will be lost on quit.")
     overlay.level_provider = recorder.current_level
     overlay.set_hotkey_label(_hotkey_label(cfg))
     overlay.set_pill_enabled(bool(cfg.get("show_pill")))
     bridge.state.connect(overlay.set_state)
 
-    bridge.result.connect(history.add)
+    def record_result(raw, cleaned, duration_s, inserted):
+        # Commit on the worker before announcing success or going idle.
+        if history.add(raw, cleaned, duration_s, inserted) is None:
+            return False
+        bridge.result.emit(raw, cleaned, duration_s, inserted)
+        return not history.temporary
 
     # The sticky note. Built here — not lazily on first open — so the tray entry
     # is instant and, more importantly, so the saved note is read once at
@@ -1175,7 +1204,8 @@ def _run():
         on_notice=lambda m: (log.info(m), bridge.notify.emit(m)),
         run_async=run_async,
         on_state=on_state,
-        on_result=bridge.result.emit,
+        on_result=record_result,
+        on_recover=bridge.recover.emit,
         max_recording_seconds=cfg.get("max_recording_seconds"),
         filter_hallucinations=cfg.get("filter_hallucinations"),
         on_recording_ended=on_recording_ended,
@@ -1290,7 +1320,8 @@ def _run():
         # Re-wrapped, because this rebuilds the inserter: dropping the router
         # here would silently stop routing dictation to the pad after the first
         # unrelated settings change.
-        controller.inserter = ScratchpadRouter(scratchpad, _build_inserter(cfg))
+        controller.inserter = ScratchpadRouter(
+            scratchpad, _build_inserter(cfg, still_dictating))
         controller.filter_hallucinations = cfg.get("filter_hallucinations")
         # Reschedules the running cap timer (and its warning) from elapsed time,
         # so a mid-recording change keeps the interval and the notice in step.
@@ -1462,9 +1493,7 @@ def _run():
         open_settings = settings.show if settings is not None else dashboard.open_and_raise
 
     # A finished dictation should appear in an open Hub without a page switch.
-    # bridge.result is GUI-thread-marshaled and is already connected to
-    # history.add above, so connecting here runs AFTER it — the row is written
-    # before the visible page re-queries the store.
+    bridge.recover.connect(dashboard.recover_dictation)
     on_recorded = getattr(dashboard, "on_result_recorded", None)
     if callable(on_recorded):
         bridge.result.connect(on_recorded)
@@ -1534,9 +1563,10 @@ def _run():
     def cleanup():
         # Release the mic (pre-roll holds it open) and the history db cleanly.
         try:
-            controller.cancel_recording()
+            hotkeys.stop()                        # no new dictation from here on
+            _finish_last_dictation(controller, app.processEvents)
         except Exception:
-            pass
+            log.exception("the last dictation could not be finished")
         try:
             # Quitting from the tray while a debounced note edit is still
             # pending would otherwise lose the last thing the user typed.
@@ -1559,9 +1589,7 @@ def _run():
     # tray.notify enforces the notifications switch itself now.
     tray.notify("Rekounts is running. Hold or double-tap %s to dictate."
                 % _pretty_hotkey(cfg))
-    code = app.exec()
-    hotkeys.stop()
-    sys.exit(code)
+    sys.exit(app.exec())
 
 
 if __name__ == "__main__":

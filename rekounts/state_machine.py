@@ -12,7 +12,8 @@ class DictationState(Enum):
 _ALLOWED = {
     DictationState.IDLE: {DictationState.RECORDING},
     DictationState.RECORDING: {DictationState.PROCESSING, DictationState.IDLE},
-    DictationState.PROCESSING: {DictationState.IDLE},
+    # RECORDING: the next dictation may start while the last text is written.
+    DictationState.PROCESSING: {DictationState.IDLE, DictationState.RECORDING},
 }
 
 
