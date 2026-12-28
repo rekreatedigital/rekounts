@@ -31,10 +31,12 @@ desktop app; it is not an iPhone or iPad app.
 4. Wait for the first speech-model download (about 486 MB). The interface can
    take several minutes to appear. Later launches reuse that model.
 5. In Rekounts' Permissions window, choose **Allow…** for **Microphone** and
-   **Accessibility**, and switch Rekounts on where macOS asks for it. Then choose
-   it for **Input Monitoring** too. macOS does not always ask about that one; if
-   nothing happens, carry on. If it offers to quit and reopen Rekounts, choose
-   **Later**. You can reopen Permissions from the menu-bar icon.
+   **Accessibility**, and switch Rekounts on where macOS asks for it. If macOS asks
+   about keystrokes instead of Accessibility, allow that, then choose **Allow…** for
+   Accessibility once more. Choose it for **Input Monitoring** too. macOS does not
+   always ask about that one; if nothing happens, carry on. If it offers to quit and
+   reopen Rekounts, choose **Later**. You can reopen Permissions from the menu-bar
+   icon.
 6. Quit and reopen Rekounts. If the hotkey does nothing then, choose **Open
    Settings** next to Input Monitoring and switch Rekounts on there.
 
