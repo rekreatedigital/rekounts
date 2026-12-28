@@ -1,3 +1,5 @@
+# Whole dictations with a published version of Rekounts, on GitHub's throwaway Windows computers.
+# For the next version: change RELEASE, commit, push to this branch. A pre-release works too. Every line below is one job of 3 to 7 minutes.
 name: windows-e2e-extra
 on:
   push:
@@ -7,19 +9,37 @@ permissions:
 concurrency:
   group: windows-e2e-extra-${{ github.sha }}
   cancel-in-progress: true
+env:
+  RELEASE: v0.5.2
 jobs:
   dictate:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {part: shared-clipboard, os: windows-2025, release: v0.5.2}
-          - {part: shared-clipboard, os: windows-2022, release: v0.5.2}
-    name: ${{ matrix.release }} ${{ matrix.part }} (${{ matrix.os }})
+          - {part: administrator, os: windows-2025}
+          - {part: user, os: windows-2025}
+          - {part: user, os: windows-2022}
+          - {part: lost-key, os: windows-2025}
+          - {part: lost-key, os: windows-2022}
+          - {part: stress, os: windows-2025}
+          - {part: stress, os: windows-2022}
+          - {part: busy, os: windows-2025}
+          - {part: busy, os: windows-2022}
+          - {part: shared-clipboard, os: windows-2025}
+          - {part: shared-clipboard, os: windows-2022}
+          - {part: late, os: windows-2025}
+          - {part: late-named, os: windows-2025}
+          - {part: second-mic, os: windows-2025}
+          - {part: habits, os: windows-2025}
+          - {part: browsers, os: windows-2025}
+          - {part: nowhere, os: windows-2025}
+          - {part: long, os: windows-2025}
+          - {part: long-nano, os: windows-2025}
+    name: ${{ matrix.part }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
-      RELEASE: ${{ matrix.release }}
       PYTHONUTF8: "1"
       PYTHONUNBUFFERED: "1"
     steps:
@@ -54,4 +74,4 @@ jobs:
         run: python e2e.py files ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "${{ matrix.release }}-${{ matrix.part }}-${{ matrix.os }}", path: out}
+        with: {name: "${{ matrix.part }}-${{ matrix.os }}", path: out}
