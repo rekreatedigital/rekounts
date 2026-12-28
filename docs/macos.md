@@ -6,13 +6,15 @@ that every MacBook and macOS release has been tested. The pinned ONNX Runtime
 1.23.2 wheels require macOS 13; the previous unqualified macOS 12 claim no longer
 matches the dependencies.
 
-**Status: public preview.** Version 0.5.0 has downloadable disk images for both
+**Status: public preview.** Version 0.5.2 has downloadable disk images for both
 architectures on the [Mac download page](https://rekounts.com/mac.html).
 Native build, speech and interface checks passed on both architectures. A
 supported Mac release still needs the completed [hardware checklist](../MACOS-TESTING.md).
-Automated tests cannot grant the permissions needed to prove real microphone,
-global hotkey and paste behavior. The preview is not Developer ID signed or
-notarized; follow the [installation guide](macos-preview.md).
+The checks in this repository cannot grant the permissions needed to prove the
+global hotkey and pasting. Complete dictations into TextEdit were tried separately
+on GitHub's Macs with macOS 15, never by a person with a real microphone. The
+preview is not Developer ID signed or notarized; follow the
+[installation guide](macos-preview.md).
 
 For setup, use the [quickstart](macos-quickstart.md). For packaging, use
 [the Mac build instructions](macos-packaging.md).

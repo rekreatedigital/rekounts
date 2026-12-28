@@ -1,6 +1,6 @@
 # Install the free Mac preview
 
-Download from the [0.5.0 Mac preview release](https://github.com/rekreatedigital/rekounts/releases/tag/v0.5.0-mac-preview.1).
+Download from the [0.5.2 Mac preview release](https://github.com/rekreatedigital/rekounts/releases/tag/v0.5.2-mac-preview.1).
 This preview is for testing on a real Mac before a supported Mac release.
 It is not Developer ID signed or notarized by Apple. You do not need an Apple
 Developer membership or payment to try it.
@@ -23,9 +23,9 @@ desktop app; it is not an iPhone or iPad app.
 
 1. Open the downloaded `.dmg` file. Drag **Rekounts.app** onto **Applications**.
 2. Eject the disk image, then open Rekounts from Applications.
-3. If macOS blocks it, and you trust the download, open **System Settings →
-   Privacy & Security → Open Anyway** for Rekounts after the first launch
-   attempt. Confirm Open. Follow [Apple's current instructions](https://support.apple.com/en-us/102445).
+3. If macOS says it could not verify Rekounts, choose **Done**, not Move to Trash.
+   If you trust the download, open **System Settings → Privacy & Security → Open
+   Anyway** for Rekounts. Confirm Open. Follow [Apple's current instructions](https://support.apple.com/en-us/102445).
    Managed Macs may not permit this exception. Do not disable macOS security
    globally or run Terminal commands to remove its checks.
 4. Wait for the first speech-model download (about 486 MB). The interface can
@@ -55,12 +55,11 @@ For example: `M2 / macOS 15.7 / TextEdit passed / browser paste failed`.
 Avoid including private dictation. A fuller checklist is in
 [MACOS-TESTING.md](../MACOS-TESTING.md).
 
-The current app reports version **0.5.0**, published as `v0.5.0-mac-preview.1`.
-It has the same changes as the Windows release of that version, including the
+The current app reports version **0.5.2**, published as `v0.5.2-mac-preview.1`.
+It is built from the same code as the Windows release of that version and has the
 optional Nano model for English (Settings → Speech model), which is also the
 faster one on a Mac ([measured](accuracy.md)). Tell us how it does with your
-voice. See
-[what's new](https://github.com/rekreatedigital/rekounts/releases/tag/v0.5.0).
+voice. See [what's new](../CHANGELOG.md).
 
 ## Updating
 

@@ -7,10 +7,12 @@ from rekounts.permissions import check_permissions, permission_settings_url, req
 from rekounts.ui import theme
 from rekounts.ui.window_utils import show_and_activate
 
+# In the order to allow them: once Accessibility is allowed, macOS does not always
+# ask about Input Monitoring any more.
 _PURPOSES = {
-    "Input Monitoring": "Respond to your dictation hotkey in other apps.",
-    "Accessibility": "Paste your words into the app you are using.",
     "Microphone": "Hear your voice and transcribe it on this Mac.",
+    "Accessibility": "Paste your words into the app you are using.",
+    "Input Monitoring": "Respond to your dictation hotkey in other apps.",
 }
 
 
@@ -23,6 +25,7 @@ class PermissionsDialog(QtWidgets.QDialog):
         self._opener = opener or QtGui.QDesktopServices.openUrl
         self._previous_input = None
         self._restart_required = False
+        self._placed = False
         self.states = []
         self.setWindowTitle("Set up Rekounts on your Mac")
         self.setMinimumWidth(540)
@@ -75,8 +78,9 @@ class PermissionsDialog(QtWidgets.QDialog):
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
         restart = QtWidgets.QLabel(
-            "After changing Input Monitoring, quit and reopen Rekounts. "
-            "From source, quit and reopen the terminal as well.")
+            "macOS does not always ask about Input Monitoring. If the hotkey does "
+            "nothing after you reopened Rekounts, use Open Settings next to it."
+            + ("" if frozen else " From source, quit and reopen the terminal as well."))
         restart.setWordWrap(True)
         layout.addWidget(restart)
         actions = QtWidgets.QHBoxLayout()
@@ -111,7 +115,7 @@ class PermissionsDialog(QtWidgets.QDialog):
         if self._restart_required:
             message = "Input Monitoring changed. Quit and reopen before testing the hotkey."
         elif self.needs_setup():
-            message = "Allow each permission, then try dictating into TextEdit."
+            message = "Allow all three, quit and reopen Rekounts, then dictate into TextEdit."
         else:
             message = "Access is allowed. Try your dictation hotkey in TextEdit."
         self.summary.setText(message)
@@ -128,6 +132,11 @@ class PermissionsDialog(QtWidgets.QDialog):
                 "Open System Settings → Privacy & Security → " + name + ".")
 
     def open_and_raise(self):
+        if not self._placed:
+            # macOS puts its own questions in the middle of the screen, sometimes
+            # behind the window in front: "Allow…" looked dead. Keep out of the way.
+            self._placed = True
+            self.move(self.screen().availableGeometry().topLeft() + QtCore.QPoint(24, 48))
         show_and_activate(self)
 
     def showEvent(self, event):
