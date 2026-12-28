@@ -7,6 +7,16 @@ The version string lives in one place — `rekounts/__init__.py` — and
 everything else (`pyproject.toml`, the `.exe` file properties) reads it from
 there.
 
+## [0.5.1] — 2026-12-28
+
+For Windows only; on a Mac, 0.5.0 stays the newest preview.
+
+- **Your text arrives when Rekounts runs as administrator.** With User Account
+  Control switched off, in Windows' built-in Administrator account, or after
+  starting Rekounts "as administrator", it heard you and kept your words in
+  History, but never typed them. Every earlier version did this.
+- With an ordinary Windows setup nothing changes, so there is no hurry to update.
+
 ## [0.5.0] — 2026-12-28
 
 The first stable release since 0.4.3. It also brings everything listed under 0.4.4,

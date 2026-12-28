@@ -743,6 +743,21 @@ class _Win32Backend:
             call = getattr(self._kernel32, name)
             call.restype, call.argtypes = result, args
 
+        # So are process handles, and the one that means "this program" does not
+        # survive the cut: Windows then refuses to say whether we run as
+        # administrator, and every administrator window looks out of reach.
+        self._kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        self._kernel32.OpenProcess.restype = wintypes.HANDLE
+        self._kernel32.OpenProcess.argtypes = [
+            wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        self._kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        if self._advapi32 is not None:
+            self._advapi32.OpenProcessToken.argtypes = [
+                wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+            self._advapi32.GetTokenInformation.argtypes = [
+                wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
+                ctypes.POINTER(wintypes.DWORD)]
+
         try:
             import win32clipboard
             self._clip = win32clipboard
