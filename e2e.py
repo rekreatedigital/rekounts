@@ -594,16 +594,31 @@ def nowhere(app):
     for x in app.log(start_log).splitlines(): say("   log: " + x[:330])
 
 
+CABLE = "CABLE Output (VB-Audio Virtual Cable)"
+
+
+def plug_in():
+    """The sound card made of software appears, as a headset does that is plugged in."""
+    env = {n: v for n, v in os.environ.items() if n.upper() != "PSMODULEPATH"}      # else Windows' own PowerShell loads parts of the newer one, and unpacking fails
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "sound/windows/setup_sound.ps1"], capture_output=True, text=True, errors="replace", env=env)
+    say("a sound card is plugged in: " + " ".join((r.stdout + r.stderr).split())[-400:]); microphone_is("Allow"); time.sleep(3)
+    if not step(microphone): raise RuntimeError("the set-up has no working microphone, so the rest would say nothing about the app")
+
+
 def late():
-    """The microphone is plugged in after the app has started; then Windows' privacy switch is turned off and on again."""
-    app = new_computer(sound=False); app.start("without a microphone"); notepad, = in_use(Notepad); watch.target = notepad
+    """The app is there first and the microphone comes later; then Windows' privacy switch is turned off and on again."""
+    app = new_computer(sound=False)
+    if PART == "late-named": settings(microphone=CABLE)
+    app.start("without a microphone"); notepad, = in_use(Notepad); watch.target = notepad
     def try_it(name, clip=None):
-        start_log = LOG.stat().st_size; notepad.focus(); say(f"----- {name}"); hold(clip, silence=2); time.sleep(6); shot(name); lines = app.log(start_log).splitlines()
+        start_log = LOG.stat().st_size; notepad.focus(); say(f"----- {name}"); hold(clip, silence=2, picture=f"{name} 1 talking"); time.sleep(1); shot(f"{name} 2 after"); time.sleep(6); lines = app.log(start_log).splitlines()
         for x in lines: say("   log: " + x[:330])
         check(f"{name}: the app is still running and writes nothing", app.running() and notepad.text() == "", repr(notepad.text())); return " ".join(lines)
-    log = try_it("no microphone at all"); check("no microphone at all: the app says so", "icrophone" in log, log[-300:])
-    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "sound/windows/setup_sound.ps1"], capture_output=True, text=True, errors="replace"); say("a sound card is plugged in: " + " ".join((r.stdout + r.stderr).split())[-300:]); microphone_is("Allow"); step(microphone)
+    log = try_it("no microphone at all"); check("no microphone at all: the app says so", "icrophone" in log or "default" in log, log[-300:])
+    plug_in(); time.sleep(8)                                                         # the app looks for new microphones at most every 10 seconds
     step(dictation, "microphone plugged in after the start", app, notepad, "jfk", JFK, "Copied before")
+    if PART == "late-named": return
+    app.stop(); app.start("started again, now with the microphone"); step(dictation, "after a new start of the app", app, notepad, "jfk", JFK, "Copied before")
     microphone_is("Deny"); time.sleep(2); notepad.clear(); log = try_it("Windows does not let programs use the microphone", "second")
     check("microphone not allowed: the app says something useful", re.search("icrophone|No speech", log), log[-300:])
     microphone_is("Allow"); time.sleep(2); step(dictation, "microphone allowed again", app, notepad, "jfk", JFK, "Copied before")
@@ -626,7 +641,7 @@ def administrator_part():
     step(dictation, "Notepad", app, notepad, "jfk", JFK, "09171234567"); step(dictation, "web page", app, edge, "physics", PHYSICS, "Old text: keep me! Ñandú 50%")
 
 
-def main(): {"user": user, "habits": habits, "late": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part}[PART]()
+def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part}[PART]()
 
 
 try: main()

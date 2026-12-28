@@ -1,7 +1,5 @@
 name: windows-e2e
-on:
-  push:
-    branches: [test/windows-e2e-0.5.0]
+on: workflow_dispatch      # has done its work: both jobs green, see run 52206946360
 permissions:
   contents: write      # only to download a release that is still a draft
 concurrency:
