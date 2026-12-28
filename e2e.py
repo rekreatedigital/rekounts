@@ -683,13 +683,19 @@ def shared_clipboard():
     """Another program has the clipboard open just when the app needs it: once while the app saves what was copied, once while it puts that back.
     Do the words arrive, and is the copied text still there afterwards?"""
     app = new_computer(); app.start("standard model"); notepad, = in_use(Notepad); watch.target = notepad; table = []
+    blocked = []
     def occupy(seconds):
-        """As another program does: open it, read a while, close it. Returns as soon as it is open."""
+        """As another program does: open it, read a while, close it. Returns as soon as it is open.
+        It takes a window of its own: Windows lets two programs in at the same time if neither of them names one, and the app does not."""
         is_open = threading.Event()
         def work():
-            while not u.OpenClipboard(None): time.sleep(.001)
-            is_open.set(); time.sleep(seconds); u.CloseClipboard()
-        if seconds: threading.Thread(target=work).start(); is_open.wait(5)
+            u.CreateWindowExW.restype, u.CreateWindowExW.argtypes = w.HWND, [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.HWND, w.HANDLE, w.HANDLE, w.LPVOID]
+            mine = u.CreateWindowExW(0, "Static", "e2e", 0, 0, 0, 0, 0, w.HWND(-3), None, None, None)
+            while not u.OpenClipboard(mine): time.sleep(.001)
+            is_open.set(); time.sleep(seconds); u.CloseClipboard(); u.DestroyWindow(mine)
+        if not seconds: return
+        threading.Thread(target=work).start(); is_open.wait(5); got_in = u.OpenClipboard(None); blocked.append(not got_in)
+        if got_in: u.CloseClipboard()
     def while_saving(seconds):
         """The words are ready, but the app waits with them as long as the hotkey is held for the next dictation (a silent one here). It goes on within 10 ms after the keys are up."""
         hold("second"); time.sleep(.1); key("ctrl"); key("win"); time.sleep(6); occupy(seconds); key("win", False); key("ctrl", False)
@@ -703,7 +709,7 @@ def shared_clipboard():
     for path, talk in (("saves", while_saving), ("puts it back", while_putting_back)):
         for seconds in (0, .1, .3, .8):
             name = f"clipboard busy for {seconds} s while the app {path}"; say(f"----- {name}"); notepad.clear(); copy("09171234567"); had = clipboard(); notepad.focus(); start, start_log = time.time(), LOG.stat().st_size
-            talk(seconds); wait_text(start, limit=30); time.sleep(1.5); text, now, log = notepad.text(), clipboard(), app.log(start_log); there = copied(); how = "typed" if "keystroke fallback" in log else "pasted"
+            blocked.clear(); talk(seconds); wait_text(start, limit=30); time.sleep(1.5); check(f"set-up: {name}: nobody else could open it then", blocked == ([True] if seconds else []), blocked or "not busy"); text, now, log = notepad.text(), clipboard(), app.log(start_log); there = copied(); how = "typed" if "keystroke fallback" in log else "pasted"
             for x in log.splitlines(): say("   log: " + x[:330])
             check(f"{name}: the words arrive", like(text, SECOND) >= .8, f"{how}: {text!r}"); kept = check(f"{name}: what was copied is still there", now == had, f"on the clipboard: {there!r}")
             table.append((seconds, path, how, "kept" if kept else "LOST", "yes" if re.search("clipboard|paste", log) else "no"))
