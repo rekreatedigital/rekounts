@@ -17,13 +17,18 @@ jobs:
         include:
           - {part: slow-program, os: windows-2025}
           - {part: slow-program, os: windows-2022}
-          - {part: slow-program, os: windows-2025, release: v0.5.2, installer: 7ac64a3f1e9dac160b6f17feb6458a68b032388a1023c350e33e7e8cae9fd672}
-    name: ${{ matrix.part }} (${{ matrix.os }}) ${{ matrix.release }}
+          - {part: own-paste, os: windows-2025}
+          - {part: own-paste, os: windows-2022}
+          - {part: new-copy, os: windows-2025}
+          - {part: new-copy, os: windows-2022}
+          - {part: quick, os: windows-2025}
+          - {part: quick, os: windows-2022}
+    name: ${{ matrix.part }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
-      RELEASE: ${{ matrix.release || 'v0.5.3' }}
-      INSTALLER: ${{ matrix.installer || '57e9d13eb31eb98a66fc923ddeea26ff477476e5415d372012e89e31d256f18f' }}      # its SHA-256, so that no job tests another file by accident
+      RELEASE: v0.5.2
+      INSTALLER: "7ac64a3f1e9dac160b6f17feb6458a68b032388a1023c350e33e7e8cae9fd672"      # its SHA-256, so that no job tests another file by accident
       PYTHONUTF8: "1"
       PYTHONUNBUFFERED: "1"
     steps:
@@ -59,4 +64,4 @@ jobs:
         run: python e2e.py files ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "${{ matrix.part }}-${{ matrix.os }}${{ matrix.release }}", path: out}
+        with: {name: "${{ matrix.part }}-${{ matrix.os }}", path: out}

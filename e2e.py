@@ -9,7 +9,8 @@ from pathlib import Path
 
 
 def second_program(path):
-    """`e2e.py --window <file>`: a small program with a text field. It writes what is in the field to a file."""
+    """`e2e.py --window <file>`: a small program with a text field. It writes what is in the field to a file.
+    <file>.late: for how many seconds it is busy after Ctrl+V, before it reads the clipboard."""
     import tkinter as tk
     root = tk.Tk(); root.title("Second program"); root.geometry("860x500+60+60")
     field = tk.Text(root, font=("Segoe UI", 16), wrap="word"); field.pack(fill="both", expand=True); field.focus_set(); last = [None]
@@ -19,7 +20,10 @@ def second_program(path):
             try: Path(path + ".new").write_text(now, encoding="utf-8"); os.replace(path + ".new", path); last[0] = now
             except OSError: pass                      # being read right now: next time
         root.after(30, look)
-    look(); root.mainloop()
+    def busy(event):
+        try: time.sleep(float(Path(path + ".late").read_text()))
+        except (OSError, ValueError): pass
+    field.bind("<<Paste>>", busy); look(); root.mainloop()
 
 
 if sys.argv[1:2] == ["--window"]: second_program(sys.argv[2]); sys.exit()
@@ -735,25 +739,145 @@ def carry_on():
     say("   clipboard busy for | the person after | the words are where they belong | copied text"); [say("   " + " | ".join(map(str, x))) for x in table]
 
 
+OLD = "09171234567"                                  # what the person had copied before
+
+
+def words_ready():
+    """Says something and holds the hotkey again, silently. The words get ready, but the app waits with them as long as the keys are down. It goes on within 10 ms after let_go()."""
+    hold("second"); time.sleep(.1); key("ctrl"); key("win"); time.sleep(6)
+
+
+def let_go(): key("win", False); key("ctrl", False); return time.time()
+
+
+def own_paste(gap):
+    """The person presses Ctrl+V: V comes `gap` seconds after Ctrl."""
+    key("ctrl"); time.sleep(gap); key("v"); time.sleep(.03); key("v", False); time.sleep(.03); key("ctrl", False)
+
+
+def begin_case(name, target, *more):
+    """Empty fields, OLD on the clipboard, `target` in front. Returns what is needed afterwards."""
+    say(f"----- {name}")
+    for x in (*more, target): x.clear()
+    watch.target = target; copy(OLD); had, rows = clipboard(), len(history()); blocked.clear(); others.clear()
+    for _ in range(4):
+        if target.focus(): break
+        chord("esc"); time.sleep(.6)
+    time.sleep(.2); check(f"set-up: {name}: {target.name} is in front at the start", u.GetForegroundWindow() == target.hwnd); return had, rows, time.time(), LOG.stat().st_size
+
+
+def tell(app, start_log):
+    log = app.log(start_log)
+    for x in log.splitlines():
+        if "INFO faster_whisper" not in x: say("   log: " + x[:260])
+    return log
+
+
+def arrived(target, limit=30):
+    """The moment the first words are in the field."""
+    end = time.time() + limit
+    while not target.text():
+        if time.time() > end: raise TimeoutError(f"no words in {target.name} after {limit} s")
+        time.sleep(.005)
+    return time.time()
+
+
 def slow_program():
-    """The program somebody dictates into does not answer for a moment, just when the app pastes. The app puts what was copied before back 0.2 s after Ctrl+V, without knowing whether the program has fetched the words by then."""
-    app = new_computer(); app.start("standard model"); targets = in_use(Notepad, Window); table = []
+    """The program somebody dictates into is busy when the app pastes, and reads the clipboard later. What was copied before must not come back too early: then it would be pasted instead of the words."""
+    app = new_computer(); app.start("standard model"); window, notepad = in_use(Window, Notepad); table = []; late = Path(str(window.file) + ".late")
     nt = ctypes.WinDLL("ntdll"); nt.NtSuspendProcess.argtypes = nt.NtResumeProcess.argtypes = [w.HANDLE]; nt.RtlAdjustPrivilege(20, 1, 0, ctypes.byref(ctypes.c_byte()))      # the program belongs to the other user
-    for target in targets:
-        pid = w.DWORD(); u.GetWindowThreadProcessId(target.hwnd, ctypes.byref(pid)); process = k.OpenProcess(0x0800, False, pid.value)
-        if not process: raise ctypes.WinError(ctypes.get_last_error())
-        for slow in (0, .1, .3, .5, 1, 2):
-            name = f"{target.name} does not answer for {slow} s"; say(f"----- {name}"); target.clear(); watch.target = target; copy("09171234567"); had = clipboard(); target.focus(); start, start_log = time.time(), LOG.stat().st_size
-            hold("second"); time.sleep(.1); key("ctrl"); key("win"); time.sleep(6)            # the words are ready; the app pastes within 10 ms after the keys are up
-            if slow and nt.NtSuspendProcess(process): raise RuntimeError("Windows did not stop the program")
-            key("win", False); key("ctrl", False); up_at = time.time(); time.sleep(slow)
-            if slow: nt.NtResumeProcess(process)
-            wait_text(start, limit=8); time.sleep(1); text, now, log = target.text() or "", clipboard(), app.log(start_log); there = copied(); shot(name)
-            for x in log.splitlines():
-                if "INFO faster_whisper" not in x: say("   log: " + x[:260])
-            words_ok = check(f"{name}: the words arrive", like(text, SECOND) >= .8, repr(text)); check(f"{name}: nothing else is written", words_ok or not text, repr(text)); kept = check(f"{name}: what was copied is still there", now == had, f"on the clipboard: {there!r}")
-            table.append((target.name, slow, "the words" if words_ok else ("WHAT WAS COPIED BEFORE" if "0917" in text else repr(text) or "nothing"), "kept" if kept else "LOST"))
-    say("   program | did not answer for | written into it | copied text"); [say("   " + " | ".join(map(str, x))) for x in table]
+    pid = w.DWORD(); u.GetWindowThreadProcessId(notepad.hwnd, ctypes.byref(pid)); process = k.OpenProcess(0x0800, False, pid.value)
+    if not process: raise ctypes.WinError(ctypes.get_last_error())
+    for target, slow, goes_on in [(window, x, False) for x in (0, .3, .6, .9)] + [(notepad, x, False) for x in (0, .3, .6, .9)] + [(window, .6, True)]:
+        name = f"{target.name} is {slow} s late" + (", and the next dictation begins 0.3 s after the first" if goes_on else ""); late.write_text(str(slow if target is window else 0)); had, rows, start, start_log = begin_case(name, target)
+        words_ready()
+        if target is notepad and slow and nt.NtSuspendProcess(process): raise RuntimeError("Windows did not stop Notepad")
+        up_at = let_go()
+        if target is notepad and slow: time.sleep(slow); nt.NtResumeProcess(process)
+        if goes_on:
+            time.sleep(.3); hold("jfk"); end = time.time() + 25
+            while len(history()) - rows < 2 and time.time() < end: time.sleep(.2)
+        wait_text(start, limit=8); time.sleep(1.5); text, now = target.text() or "", clipboard(); there = copied(); shot(name); tell(app, start_log)
+        say("   the field changed after " + ", ".join(f"{t - up_at:.2f} s" for t, _ in texts(start))); right = check(f"{name}: the words arrive", like(text, SECOND + (" " + JFK if goes_on else "")) >= .8, repr(text)); check(f"{name}: what was copied before is not written", OLD not in text, repr(text))
+        kept = check(f"{name}: what was copied is still there", now == had, f"on the clipboard: {there!r}"); table.append((target.name, slow, "the next dictation begins" if goes_on else "-", "the words" if right else ("WHAT WAS COPIED BEFORE" if OLD in text else repr(text)), "kept" if kept else "LOST"))
+    late.write_text("0"); say("   program | late by | meanwhile | written into it | copied text"); [say("   " + " | ".join(map(str, x))) for x in table]
+
+
+def own_pastes():
+    """The person pastes something themselves, soon after a dictation or while the app is still waiting for the clipboard. They must get what they had copied, never the words a second time."""
+    app = new_computer(); app.start("standard model"); notepad, other = in_use(Notepad, Window); table = []
+    def judge(name, notepad_text, other_text, had, new, want_old):
+        """want_old: how often what was copied may be there, in the window where Ctrl+V was pressed."""
+        now = clipboard(); there = copied(); words = notepad_text.replace(OLD, ""); elsewhere = other_text is not None; got = (other_text if elsewhere else notepad_text).count(OLD); in_history = any(like(r[0], SECOND) >= .8 for r in new)
+        once = check(f"{name}: the words are there once" + (", or only in History" if elsewhere else ""), like(words, SECOND) >= .85 or (elsewhere and not words.strip() and in_history), repr(notepad_text))
+        if elsewhere: once = check(f"{name}: the words are not in the other window", not other_text.replace(OLD, "").strip(), repr(other_text)) and once
+        old = check(f"{name}: Ctrl+V gives what was copied before", got in want_old, f"{got} times, Notepad {notepad_text!r}" + (f", other window {other_text!r}" if elsewhere else "")); kept = check(f"{name}: what was copied is still there", now == had, f"on the clipboard: {there!r}")
+        table.append((name, "right" if once else "WRONG", f"{got} times" + ("" if old else " WRONG"), "kept" if kept else "LOST"))
+    for after, gap in ((.3, .06), (.5, .03), (.8, .1)):
+        name = f"Ctrl+V {after} s after the words arrived"; had, rows, start, start_log = begin_case(name, notepad); hold("second"); at = arrived(notepad); time.sleep(max(0, at + after - time.time())); own_paste(gap)
+        time.sleep(2.5); shot(name); tell(app, start_log); judge(name, notepad.text(), None, had, history()[rows:], (1,))
+    for seconds, elsewhere, middle in ((.3, False, False), (.6, False, False), (.9, False, False), (.6, False, True), (.3, True, False), (.6, True, False), (.9, True, False)):
+        name = f"clipboard busy for {seconds} s, Ctrl+V " + ("in the middle of it" if middle else "just as it gets free") + (" in another window" if elsewhere else ""); had, rows, start, start_log = begin_case(name, notepad, other)
+        words_ready(); occupy(seconds); free = time.time() + seconds; up_at = let_go()
+        if elsewhere: time.sleep(.05); u.SetForegroundWindow(other.hwnd)
+        time.sleep(max(0, (up_at + .1 if middle else free - .1) - time.time())); own_paste(.05 if middle else .15); [t.join(20) for t in list(others)]           # Ctrl goes down before the clipboard is free, V right after
+        time.sleep(4); shot(name); tell(app, start_log); say("   Notepad changed after " + (", ".join(f"{t - up_at:.2f} s" for t, _ in texts(start)) or "-")); check(f"set-up: {name}: nobody else could open it then", blocked == [True], blocked)
+        judge(name, notepad.text(), (other.text() or "") if elsewhere else None, had, history()[rows:], (0, 1) if middle else (1,))
+    say("   when | the words | what was copied, pasted by the person | copied text"); [say("   " + " | ".join(map(str, x))) for x in table]
+
+
+def new_copies():
+    """Somebody copies something new at the worst moment. It has to stay on the clipboard, and the words still arrive."""
+    app = new_computer(); app.start("standard model"); notepad, = in_use(Notepad); table, NEW = [], "something new, 42"
+    def in_between(hits):
+        """Waits until the app has opened the clipboard, and gets in the moment the app closes it: after it has saved the old content, before it puts the words there."""
+        mine = u.CreateWindowExW(0, "Static", "e2e", 0, 0, 0, 0, 0, w.HWND(-3), None, None, None); seen, end = u.GetClipboardSequenceNumber(), time.perf_counter() + 5
+        while time.perf_counter() < end and u.OpenClipboard(mine):
+            u.CloseClipboard(); pause = time.perf_counter() + .00004
+            while time.perf_counter() < pause: pass
+        while time.perf_counter() < end and not u.OpenClipboard(mine): pass
+        early = u.GetClipboardSequenceNumber() == seen; hits.append(early)                 # False: the words are on it already, there was no moment in between
+        if early: data = (NEW + "\0").encode("utf-16-le"); h = k.GlobalAlloc(2, len(data)); ctypes.memmove(k.GlobalLock(h), data, len(data)); k.GlobalUnlock(h); u.EmptyClipboard(); u.SetClipboardData(13, h); time.sleep(.03)
+        u.CloseClipboard(); u.DestroyWindow(mine)
+    for seconds, after in ((.3, .25), (.9, .8), (0, 1), (0, 2), (0, 3), (0, 4)):
+        name = f"clipboard busy for {seconds} s, something new is copied after {after} s" if seconds else f"something new is copied between saving and pasting, try {after}"; had, rows, start, start_log = begin_case(name, notepad); hits = []
+        words_ready()
+        if seconds: occupy(seconds, NEW, after)
+        else: others.append(threading.Thread(target=in_between, args=(hits,))); others[-1].start(); time.sleep(.05)
+        up_at = let_go(); [t.join(20) for t in list(others)]; wait_text(start, limit=8); time.sleep(1.5); text, there = notepad.text(), copied().strip(); shot(name); tell(app, start_log)
+        copied_new = bool(seconds) or hits == [True]; say(f"   the field changed after " + ", ".join(f"{t - up_at:.2f} s" for t, _ in texts(start)) + ("" if copied_new else f"; there was no moment in between, so nothing new was copied {hits}"))
+        right = check(f"{name}: the words arrive", like(text, SECOND) >= .8, repr(text)); kept = check(f"{name}: " + ("the new text stays" if copied_new else "what was copied is still there"), there == (NEW if copied_new else OLD), f"on the clipboard: {there!r}")
+        table.append((name, "yes" if copied_new else "no moment for it", "the words" if right else repr(text), ("stays" if kept else "LOST") + f": {there!r}"))
+    say("   when | was something new copied | written into Notepad | the clipboard afterwards"); [say("   " + " | ".join(map(str, x))) for x in table]
+
+
+def quit_from_tray(app):
+    """Right click on the app's symbol next to the clock, then Quit. The symbol may be hidden behind an arrow there, so its message is sent as Windows sends it; the click on Quit is a real one."""
+    found = []; each = EACH(lambda h, _: found.append(h) or True); u.EnumWindows(each, 0); pid = w.DWORD(); mine = []
+    for h in found:
+        u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        if pid.value == app.pid and "TrayIconMessageWindow" in label(h, u.GetClassNameW): mine.append(h)
+    u.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]; u.PostMessageW(mine[0], 0x8065, 500 | 200 << 16, 0x7B); menu = wait("the menu", lambda: next((h for h in windows() if label(h, u.GetClassNameW) == "#32768"), None), 5)
+    u.SendMessageW.restype, u.SendMessageW.argtypes = ctypes.c_ssize_t, [w.HWND, w.UINT, w.WPARAM, w.LPARAM]; u.GetMenuItemCount.argtypes = [w.HANDLE]; u.GetMenuStringW.argtypes = [w.HANDLE, w.UINT, w.LPWSTR, ctypes.c_int, w.UINT]; u.GetMenuItemRect.argtypes = [w.HWND, w.HANDLE, w.UINT, ctypes.POINTER(w.RECT)]
+    handle = u.SendMessageW(menu, 0x1E1, 0, 0); last = u.GetMenuItemCount(handle) - 1; b = ctypes.create_unicode_buffer(80); u.GetMenuStringW(handle, last, b, 80, 0x400); r = w.RECT(); ok = u.GetMenuItemRect(None, handle, last, ctypes.byref(r))
+    if not ok or not r.bottom: u.GetWindowRect(menu, ctypes.byref(r)); r.top = r.bottom - 26
+    click(r.left + 40, (r.top + r.bottom) / 2); return b.value
+
+
+def quick():
+    """The second text is ready within a second after the first. And: Quit right after a dictation."""
+    app = new_computer(); nano(app); notepad, = in_use(Notepad)
+    for first, want1, second, want2, gap in (("second", SECOND, "jfk", JFK, .25), ("jfk", JFK, "second", SECOND, .15), ("physics", PHYSICS, "second", SECOND, .4)):
+        name, start = f"{first}, then {second} {gap} s later", time.time(); step(two_in_a_row, name, app, notepad, first, want1, second, want2, before=OLD, gap=gap); at = [t for t, _ in texts(start)]; say(f"   between the two texts: {at[1] - at[0]:.2f} s" if len(at) > 1 else "   not two texts"); time.sleep(1.5)
+    for after in (0, .3, .6):
+        name = f"Quit {after} s after the words arrived"
+        if not app.running(): app.start(f"{name}: a new start")
+        had, rows, start, start_log = begin_case(name, notepad); hold("second"); at = arrived(notepad); time.sleep(after); chosen = quit_from_tray(app); clicked = time.time()
+        try: wait("the end of the app", lambda: not app.running(), 30); ended = time.time() - clicked
+        except TimeoutError: ended = None
+        now = clipboard(); there = copied(); text = notepad.text(); shot(name); tell(app, start_log); check(f"set-up: {name}: it was the entry Quit", "Quit" in chosen, repr(chosen))
+        if not check(f"{name}: the app ends by itself", ended is not None and app.end() == "0x0", f"{ended and round(ended, 2)} s after the click, which came {clicked - at:.2f} s after the words; exit code {app.end()}"): app.stop()
+        check(f"{name}: the words are there once", like(text, SECOND) >= .85, repr(text)); check(f"{name}: what was copied before is back", now == had, f"on the clipboard: {there!r}")
 
 
 def shared_clipboard():
@@ -949,7 +1073,7 @@ def administrator_part():
     step(dictation, "Notepad", app, notepad, "jfk", JFK, "09171234567"); step(dictation, "web page", app, edge, "physics", PHYSICS, "Old text: keep me! Ñandú 50%")
 
 
-def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part, "nowhere": nowhere, "lost-key": lost_key, "stress": stress, "busy": busy, "shared-clipboard": shared_clipboard, "carry-on": carry_on, "slow-program": slow_program, "second-mic": second_microphone, "privacy": privacy}[PART]()
+def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part, "nowhere": nowhere, "lost-key": lost_key, "stress": stress, "busy": busy, "shared-clipboard": shared_clipboard, "carry-on": carry_on, "slow-program": slow_program, "own-paste": own_pastes, "new-copy": new_copies, "quick": quick, "second-mic": second_microphone, "privacy": privacy}[PART]()
 
 
 try: main()
