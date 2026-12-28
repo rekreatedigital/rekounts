@@ -735,6 +735,27 @@ def carry_on():
     say("   clipboard busy for | the person after | the words are where they belong | copied text"); [say("   " + " | ".join(map(str, x))) for x in table]
 
 
+def slow_program():
+    """The program somebody dictates into does not answer for a moment, just when the app pastes. The app puts what was copied before back 0.2 s after Ctrl+V, without knowing whether the program has fetched the words by then."""
+    app = new_computer(); app.start("standard model"); targets = in_use(Notepad, Window); table = []
+    nt = ctypes.WinDLL("ntdll"); nt.NtSuspendProcess.argtypes = nt.NtResumeProcess.argtypes = [w.HANDLE]; nt.RtlAdjustPrivilege(20, 1, 0, ctypes.byref(ctypes.c_byte()))      # the program belongs to the other user
+    for target in targets:
+        pid = w.DWORD(); u.GetWindowThreadProcessId(target.hwnd, ctypes.byref(pid)); process = k.OpenProcess(0x0800, False, pid.value)
+        if not process: raise ctypes.WinError(ctypes.get_last_error())
+        for slow in (0, .1, .3, .5, 1, 2):
+            name = f"{target.name} does not answer for {slow} s"; say(f"----- {name}"); target.clear(); watch.target = target; copy("09171234567"); had = clipboard(); target.focus(); start, start_log = time.time(), LOG.stat().st_size
+            hold("second"); time.sleep(.1); key("ctrl"); key("win"); time.sleep(6)            # the words are ready; the app pastes within 10 ms after the keys are up
+            if slow and nt.NtSuspendProcess(process): raise RuntimeError("Windows did not stop the program")
+            key("win", False); key("ctrl", False); up_at = time.time(); time.sleep(slow)
+            if slow: nt.NtResumeProcess(process)
+            wait_text(start, limit=8); time.sleep(1); text, now, log = target.text() or "", clipboard(), app.log(start_log); there = copied(); shot(name)
+            for x in log.splitlines():
+                if "INFO faster_whisper" not in x: say("   log: " + x[:260])
+            words_ok = check(f"{name}: the words arrive", like(text, SECOND) >= .8, repr(text)); check(f"{name}: nothing else is written", words_ok or not text, repr(text)); kept = check(f"{name}: what was copied is still there", now == had, f"on the clipboard: {there!r}")
+            table.append((target.name, slow, "the words" if words_ok else ("WHAT WAS COPIED BEFORE" if "0917" in text else repr(text) or "nothing"), "kept" if kept else "LOST"))
+    say("   program | did not answer for | written into it | copied text"); [say("   " + " | ".join(map(str, x))) for x in table]
+
+
 def shared_clipboard():
     """Another program uses the clipboard just when the app needs it: once while the app saves what was copied, once while it puts that back.
     Do the words arrive, and is the copied text still there afterwards? If the other program copies something new, that has to stay."""
@@ -928,7 +949,7 @@ def administrator_part():
     step(dictation, "Notepad", app, notepad, "jfk", JFK, "09171234567"); step(dictation, "web page", app, edge, "physics", PHYSICS, "Old text: keep me! Ñandú 50%")
 
 
-def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part, "nowhere": nowhere, "lost-key": lost_key, "stress": stress, "busy": busy, "shared-clipboard": shared_clipboard, "carry-on": carry_on, "second-mic": second_microphone, "privacy": privacy}[PART]()
+def main(): {"user": user, "habits": habits, "late": late, "late-named": late, "long": long, "long-nano": long, "browsers": browsers, "administrator": administrator_part, "nowhere": nowhere, "lost-key": lost_key, "stress": stress, "busy": busy, "shared-clipboard": shared_clipboard, "carry-on": carry_on, "slow-program": slow_program, "second-mic": second_microphone, "privacy": privacy}[PART]()
 
 
 try: main()

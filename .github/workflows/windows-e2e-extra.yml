@@ -15,23 +15,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {part: carry-on, os: windows-2025}
-          - {part: carry-on, os: windows-2022}
-          - {part: shared-clipboard, os: windows-2025}
-          - {part: shared-clipboard, os: windows-2022}
-          - {part: user, os: windows-2025}
-          - {part: user, os: windows-2022}
-          - {part: busy, os: windows-2025}
-          - {part: busy, os: windows-2022}
-          - {part: stress, os: windows-2025}
-          - {part: late, os: windows-2025}
-          - {part: habits, os: windows-2025}
-    name: ${{ matrix.part }} (${{ matrix.os }})
+          - {part: slow-program, os: windows-2025}
+          - {part: slow-program, os: windows-2022}
+          - {part: slow-program, os: windows-2025, release: v0.5.2, installer: 7ac64a3f1e9dac160b6f17feb6458a68b032388a1023c350e33e7e8cae9fd672}
+    name: ${{ matrix.part }} (${{ matrix.os }}) ${{ matrix.release }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
-      RELEASE: v0.5.3
-      INSTALLER: "57e9d13eb31eb98a66fc923ddeea26ff477476e5415d372012e89e31d256f18f"      # its SHA-256, so that no job tests another file by accident
+      RELEASE: ${{ matrix.release || 'v0.5.3' }}
+      INSTALLER: ${{ matrix.installer || '57e9d13eb31eb98a66fc923ddeea26ff477476e5415d372012e89e31d256f18f' }}      # its SHA-256, so that no job tests another file by accident
       PYTHONUTF8: "1"
       PYTHONUNBUFFERED: "1"
     steps:
@@ -67,4 +59,4 @@ jobs:
         run: python e2e.py files ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "${{ matrix.part }}-${{ matrix.os }}", path: out}
+        with: {name: "${{ matrix.part }}-${{ matrix.os }}${{ matrix.release }}", path: out}
