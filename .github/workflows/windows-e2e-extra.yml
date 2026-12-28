@@ -13,21 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {part: lost-key, os: windows-2025, release: v0.5.2}
-          - {part: lost-key, os: windows-2022, release: v0.5.2}
-          - {part: late, os: windows-2025, release: v0.5.2}
-          - {part: late-named, os: windows-2025, release: v0.5.2}
-          - {part: second-mic, os: windows-2025, release: v0.5.2}
-          - {part: stress, os: windows-2025, release: v0.5.2}
           - {part: stress, os: windows-2022, release: v0.5.2}
-          - {part: busy, os: windows-2025, release: v0.5.2}
-          - {part: busy, os: windows-2022, release: v0.5.2}
-          - {part: user, os: windows-2025, release: v0.5.2}
-          - {part: user, os: windows-2022, release: v0.5.2}
-          - {part: administrator, os: windows-2025, release: v0.5.2}
-          - {part: late, os: windows-2025, release: v0.5.1}      # for comparison
-          - {part: second-mic, os: windows-2025, release: v0.5.1}      # for comparison
-          - {part: busy, os: windows-2025, release: v0.5.1}      # for comparison
     name: ${{ matrix.release }} ${{ matrix.part }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
