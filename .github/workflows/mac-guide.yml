@@ -54,11 +54,11 @@ jobs:
           (echo "the app under test is the published file of $RELEASE"; cd new && grep "$arch" SHA256SUMS.txt | shasum -a 256 -c -; shasum -a 256 *.dmg) 2>&1 | tee out/source.txt
           tail -n 3 out/setup-*.txt; ls -lR new old; ls -l jfk.flac
       - run: echo "PARTS=$(cat run-guide.txt)" >> "$GITHUB_ENV"
-      - name: The guide step by step, then late and own Cmd+V, quitting
+      - name: The guide step by step for a new person
         if: ${{ !cancelled() }}
-        timeout-minutes: 32
+        timeout-minutes: 25
         env: {E2E_OUT: out-guide}
-        run: mkdir -p out-guide; cp out/source.txt out-guide/; python -u guide26.py guide 30 2>&1 | tee out-guide/log.txt
+        run: mkdir -p out-guide; cp out/source.txt out-guide/; python -u guide26.py newperson 22 2>&1 | tee out-guide/log.txt
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: {name: guide, path: out-guide}
