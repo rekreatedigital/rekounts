@@ -61,6 +61,9 @@ to dictate."** (First launch is slower while the speech model loads.)
 - [ ] **Clipboard preservation** (paste mode): copy an image or a file in
       Explorer, dictate, then paste (Ctrl+V) elsewhere → your **original**
       clipboard content comes back, not just plain text.
+- [ ] **Your own paste right after a dictation**: copy a word, dictate, and press
+      Ctrl+V as soon as the text appears. Once more with right click → Paste. →
+      The word you had copied arrives, not the dictation a second time.
 - [ ] **Copied numbers**: copy a phone number, then a single digit; dictate after
       each and paste. → The number comes back, and Rekounts is still running.
 - [ ] **Clipboard history** (Windows, `Win+V`): dictate a sentence, press

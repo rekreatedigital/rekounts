@@ -11,18 +11,24 @@ there.
 
 For Windows, and as a free preview for the Mac.
 
-- **What you had copied is given back, also while another program uses the
-  clipboard.** If one held it for only a tenth of a second at the wrong moment, your
-  dictation stayed there and what you had copied was gone. On our test computers that
-  happened about once in 100 dictations. (Windows only.)
+- **Your words arrive in slow programs too.** A program that was busy for a moment got
+  what you had copied before instead of what you had said. We saw that once in over 300
+  dictations on Windows, and once on a very busy Mac. Your words now stay on the
+  clipboard for up to a second. What you had copied is back sooner if you press a key
+  like Ctrl or the right mouse button, so your own paste works as before.
+- **What you had copied comes back, also while another program uses the clipboard.** If
+  one held it for only a tenth of a second at the wrong moment, your dictation stayed
+  there and what you had copied was gone: about once in 100 dictations on our test
+  computers. Now Rekounts waits up to 5 seconds until it is free. (Windows only.)
 - **The start and stop sounds come back** when a loudspeaker or headset is connected
   after a sound could not be played. They stayed off until a restart.
-- On a Mac, the Permissions window opens at the side. macOS's question about Input
-  Monitoring was hidden behind it, so **Allow…** seemed to do nothing.
+- On a Mac, a text that comes right after another one no longer waits 2 seconds, and a
+  crash when quitting just after the start is fixed.
 
 ## [0.5.2] — 2026-12-28
 
-For Windows only. **Please update:** the first point is about your privacy.
+**Please update:** the first point is about your privacy. On a Mac this version is a
+preview, as before.
 
 - **Rekounts no longer starts listening by itself after you lock your PC.** When
   the Windows key came up on the lock screen (Win+L) or over an administrator
@@ -39,6 +45,8 @@ For Windows only. **Please update:** the first point is about your privacy.
   longer than a moment to open, the second tap was lost.
 - Without any microphone it says "No microphone found" instead of "Error querying
   device -1".
+- On a Mac, the Permissions window opens at the side. macOS's question about Input
+  Monitoring was hidden behind it, so **Allow…** seemed to do nothing.
 
 ## [0.5.1] — 2026-12-28
 
