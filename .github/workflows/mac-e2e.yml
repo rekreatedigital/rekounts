@@ -8,16 +8,16 @@ permissions:
   contents: read
   actions: read
 env:
-  BUILD: "52212726396"
+  BUILD: "52220483188"
 jobs:
   accept:
     strategy:
       fail-fast: false
       matrix: {machine: [macos-15]}
     # Mac machines are scarce: never more than one of these on each kind of Mac.
-    concurrency: {group: "mac-e2e-${{ matrix.machine }}", cancel-in-progress: true}
+    concurrency: {group: "mac-053-${{ matrix.machine }}", cancel-in-progress: true}
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 34
+    timeout-minutes: 50
     env:
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -30,34 +30,53 @@ jobs:
         with: {python-version: "3.12"}
       - name: Fetch the two apps, the speech clip, the virtual microphone and the test tools
         run: |
-          arch=$(uname -m); mkdir -p new old out out2
+          arch=$(uname -m); mkdir -p new old out out-accept out-paste out-update out-busy out-quiet; echo "parts: $(cat run-e2e.txt)"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD" --jq '"the app under test was built by run \(.id), \(.event) of \(.head_branch), commit \(.head_sha)"' | tee out/source.txt
-          gh run download "$BUILD" --repo "$GITHUB_REPOSITORY" --name "Rekounts-macos-$arch-preview" --dir new > out/setup-new.txt 2>&1 &
-          gh release download v0.5.0-mac-preview.1 --repo "$GITHUB_REPOSITORY" --pattern "Rekounts-macos-$arch-preview.dmg" --dir old > out/setup-old.txt 2>&1 &
+          for i in $(seq 1 40); do gh run download "$BUILD" --repo "$GITHUB_REPOSITORY" --name "Rekounts-macos-$arch-preview" --dir new > out/setup-new.txt 2>&1 && break; sleep 12; done &          # the file may still be on its way
+          gh release download v0.5.2-mac-preview.1 --repo "$GITHUB_REPOSITORY" --pattern "Rekounts-macos-$arch-preview.dmg" --dir old > out/setup-old.txt 2>&1 &
           curl -sS --fail --location --retry 3 --output jfk.flac https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.0.3/tests/data/jfk.flac &
           brew install --cask blackhole-2ch > out/setup-blackhole.txt 2>&1 &
           python -m pip install -q pyobjc-framework-Quartz==11.1 pyobjc-framework-Cocoa==11.1 pyobjc-framework-ApplicationServices==11.1 sounddevice==0.4.7 numpy==1.26.4 > out/setup-pip.txt 2>&1 &
           wait
           tail -n 3 out/setup-*.txt; ls -lR new old; ls -l jfk.flac
+      - run: echo "PARTS=$(cat run-e2e.txt)" >> "$GITHUB_ENV"
       - name: Pasting
-        timeout-minutes: 9
-        run: python -u suite.py paste 8 2>&1 | tee out/log.txt
+        if: ${{ !cancelled() && contains(env.PARTS, 'paste') }}
+        timeout-minutes: 10
+        env: {E2E_OUT: out-paste}
+        run: cp out/source.txt out-paste/; python -u suite.py paste 9 2>&1 | tee out-paste/log.txt
       - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: "paste-${{ matrix.machine }}", path: out}
+        if: ${{ !cancelled() && contains(env.PARTS, 'paste') }}
+        with: {name: "paste-${{ matrix.machine }}", path: "out-paste"}
+      - name: Update from the preview people have now
+        if: ${{ !cancelled() && contains(env.PARTS, 'update') }}
+        timeout-minutes: 10
+        env: {E2E_OUT: out-update}
+        run: cp out/source.txt out-update/; python -u upgrade.py update 8 2>&1 | tee out-update/log.txt
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && contains(env.PARTS, 'update') }}
+        with: {name: "update-${{ matrix.machine }}", path: "out-update"}
       - name: A busy Mac
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && contains(env.PARTS, 'busy') }}
         timeout-minutes: 9
-        env: {E2E_OUT: out3}
-        run: mkdir -p out3; python -u suite.py busy 8 2>&1 | tee out3/log.txt
+        env: {E2E_OUT: out-busy}
+        run: cp out/source.txt out-busy/; python -u suite.py busy 8 2>&1 | tee out-busy/log.txt
       - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: "busy-${{ matrix.machine }}", path: out3}
+        if: ${{ !cancelled() && contains(env.PARTS, 'busy') }}
+        with: {name: "busy-${{ matrix.machine }}", path: "out-busy"}
       - name: App Nap, lock screen, quitting
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && contains(env.PARTS, 'quiet') }}
         timeout-minutes: 12
-        env: {E2E_OUT: out2}
-        run: python -u suite.py quiet 10 2>&1 | tee out2/log.txt
+        env: {E2E_OUT: out-quiet}
+        run: cp out/source.txt out-quiet/; python -u suite.py quiet 10 2>&1 | tee out-quiet/log.txt
       - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: "quiet-${{ matrix.machine }}", path: out2}
+        if: ${{ !cancelled() && contains(env.PARTS, 'quiet') }}
+        with: {name: "quiet-${{ matrix.machine }}", path: "out-quiet"}
+      - name: Acceptance
+        if: ${{ !cancelled() && contains(env.PARTS, 'accept') }}
+        timeout-minutes: 11
+        env: {E2E_OUT: out-accept}
+        run: cp out/source.txt out-accept/; python -u accept53.py first 2>&1 | tee out-accept/log.txt
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && contains(env.PARTS, 'accept') }}
+        with: {name: "accept-${{ matrix.machine }}", path: "out-accept"}

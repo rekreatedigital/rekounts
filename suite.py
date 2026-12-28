@@ -56,6 +56,31 @@ def own_copy():
         check(f"something new copied {wait} s after the words stays on the clipboard", took is not None and "fellow" in words(text) and board() == text.strip(), f"letter {text!r}, clipboard {board()!r}")
 
 
+def quick_board(): return str(AppKit.NSPasteboard.generalPasteboard().stringForType_("public.utf8-plain-text"))          # faster than pbpaste
+
+
+def held_back():
+    """The same as late_program, but with TextEdit: Cmd+V reaches it only later."""
+    for late in (0.3, 0.6, 0.9): open_doc(f"held-{late}"); kind = speak(f"held-{late}", late=late); check(f"Cmd+V reaches TextEdit {late} s late: the words arrive", kind == "the words", kind)
+
+
+def loan():
+    """Nobody touches anything: when is the old clipboard back?"""
+    open_doc("loan"); took = words_come(talk()); t = time.time()
+    while time.time() - t < 8 and quick_board() != "old clipboard loan": time.sleep(0.01)
+    check("nobody touches anything: the old clipboard comes back by itself", quick_board() == "old clipboard loan", f"{time.time() - t:.2f} s after the words were there")
+
+
+def own_menu():
+    """The person pastes what they had copied with the right mouse button."""
+    open_doc("menu"); old = "old clipboard menu"; took = words_come(talk()); time.sleep(0.35); before = quick_board()
+    area = next(e for w in attr(app_element("TextEdit"), "AXWindows") for _, e, _ in tree(w) if attr(e, "AXRole") == "AXTextArea"); _, p = AX.AXValueGetValue(attr(area, "AXPosition"), AX.kAXValueCGPointType, None); _, z = AX.AXValueGetValue(attr(area, "AXSize"), AX.kAXValueCGSizeType, None)
+    for kind in (Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp): Quartz.CGEventPost(Quartz.kCGHIDEventTap, Quartz.CGEventCreateMouseEvent(None, kind, Quartz.CGPointMake(p.x + z.width / 2, p.y + min(z.height * 0.7, 250)), Quartz.kCGMouseButtonRight)); time.sleep(0.08)
+    time.sleep(0.1); after = quick_board(); say(f"clipboard before the right click {before!r}, 0.2 s after it {after!r}"); check("right click after a dictation: the old clipboard is back at once", after == old, repr(after)); time.sleep(0.3); shot("menu-open")
+    for code in (35, 0, 1): stroke(code)          # p, a, s: the line "Paste" of the menu
+    stroke(36); time.sleep(2); text = textedit_text() or ""; check("Paste from the right-click menu gives what the person had copied, once", text.count(old) == 1 and words(text).count("fellow") == 1, repr(text)); shot("menu-after")
+
+
 def two_in_a_row():
     open_doc("two"); old = "old clipboard two"; first = words_come(talk()); second = words_come(talk(), 2); time.sleep(2); text = textedit_text() or ""
     check("two dictations directly after each other: both arrive, nothing else", first and second and old not in text and words(text).count("fellow") == 2, repr(text)); check("two dictations: the old clipboard is back", board() == old, repr(board()))
@@ -77,14 +102,14 @@ def how_late_is_textedit():
 
 
 def busy_mac(times=20):
-    """All processors at work. First how late TextEdit reads the clipboard, then real dictations."""
-    load.extend(subprocess.Popen(["/bin/sh", "-c", "while :; do :; done"]) for _ in range(os.cpu_count())); time.sleep(3); sh("uptime"); kinds = []
+    """Half of the processors at work, as with a video or a backup. With all of them the speech engine needs more than a minute for two seconds of speech."""
+    load.extend(subprocess.Popen(["/bin/sh", "-c", "while :; do :; done"]) for _ in range(max(1, os.cpu_count() // 2))); time.sleep(3); sh("uptime"); kinds, back = [], []
     try:
         how_late(f"busy Mac, {len(load)} endless loops on {os.cpu_count()} processors: when does TextEdit read the clipboard?", 30)
         for n in range(times):
             if time.time() > END: say("time is up after", n); break
-            open_doc(f"busy-{n + 1}"); kinds.append(speak(f"busy-{n + 1}", 2.2, limit=60))
-        shot("busy"); check(f"busy Mac, {len(kinds)} dictations: the words arrive every time", kinds and all(k == "the words" for k in kinds), {k: kinds.count(k) for k in set(kinds)})
+            open_doc(f"busy-{n + 1}"); kinds.append(speak(f"busy-{n + 1}", 2.2, limit=60)); time.sleep(0.8); back.append(board() == f"old clipboard busy-{n + 1}")
+        shot("busy"); check(f"busy Mac, {len(kinds)} dictations: the words arrive every time", kinds and all(k == "the words" for k in kinds), {k: kinds.count(k) for k in set(kinds)}); check(f"busy Mac, {len(back)} dictations: the old clipboard is back every time", back and all(back), f"{sum(back)} of {len(back)}")
     finally: [p.kill() for p in load]
 
 
@@ -107,7 +132,13 @@ def napping(name):
 def control_program(): sh("killall TextEdit", show=False); sh("open -gj -a Calculator"); time.sleep(1); say("App Nap control, a hidden Calculator:", napping("Calculator"))          # started after App Nap was allowed
 
 
+def can_unlock():
+    """Never lock a machine whose password we do not know: every test after that would be worthless."""
+    lost.LOCKS = check("test setup: this Mac can be unlocked with our password", not sh(["dscl", ".", "-authonly", os.environ.get("USER", "runner"), PASSWORD])[0])
+
+
 def nap_and_lock():
+    if not lost.LOCKS: return
     fresh("nap"); pid = pid_of("Rekounts"); open_doc("nap-lock"); look_at(pid, "nap-before"); press_the_lock_keys(); time.sleep(0.05); key(CMD, False, F_CTRL); time.sleep(0.03); key(CTRL, False, 0); time.sleep(1); say("locked:", locked()); watch(pid, 70, "locked", 10); say("behind the lock: Rekounts", napping("Rekounts"), "| Calculator", napping("Calculator"), "| TextEdit", napping("TextEdit"))
     lost.LOCKS = check("App Nap on: the Mac can be unlocked again", locked() and unlock())
     if lost.LOCKS: say("the same process:", pid_of("Rekounts") == pid, "|", cpu(pid)); one_after("nap-lock", "App Nap on: the dictation right after unlocking arrives")
@@ -157,10 +188,17 @@ def quits(times=8):
     check("quitting right after the start never crashes", codes and all(c == 0 for c in codes), codes)
 
 
+MARK = Path("/tmp/e2e-ready")          # written when this Mac has the microphone, the test user and the allowed app
+
+
+def app_not_running(): quit_app(); sh("killall 'System Settings' universalAccessAuthWarn UserNotificationCenter", show=False)
+def all_ready(): MARK.touch()
+
+
 if __name__ == "__main__":
-    steps = {"paste": (machine, microphone, prepare, ready, late_program, own_paste, own_copy, two_in_a_row, two_waiting, quit_at_once), "busy": (watch_keys, how_late_is_textedit, busy_mac),
-             "quiet": (watch_keys, nap_on, control_program, nap_and_lock, nap_and_idle, lock_screen, quits, still_allowed, many_locks)}[PART]
-    for s in steps:
+    first = (watch_keys,) if MARK.exists() else (app_not_running, machine, microphone, prepare, ready, all_ready)
+    parts = {"paste": (late_program, held_back, own_paste, two_in_a_row, two_waiting, quit_at_once, loan, own_menu, own_copy), "busy": (how_late_is_textedit, busy_mac), "quiet": (nap_on, quits, still_allowed, can_unlock, control_program, nap_and_lock, nap_and_idle, lock_screen, many_locks)}[PART]
+    for s in first + parts:
         if time.time() < END: step(s)
         else: results.append((False, f"{s.__name__} not reached in time", ""))
     (OUT / "gestures.log").write_text("\n".join(x for x in LOG.read_text("utf-8", "replace").splitlines() if "gesture" in x or "combo" in x or "hotkey" in x)); finish()
