@@ -21,41 +21,47 @@ def installation_notes(arch: str) -> str:
     return f"""REKOUNTS FOR MAC — PREVIEW
 
 This download is for {chip} Macs. It requires macOS 13 or newer.
-Automated checks ran on macOS 15 and 26, among them complete dictations into
-TextEdit on macOS 15. Nobody has tried it by hand yet, and macOS 13 and 14
-have not been tested.
+Automated checks, among them complete dictations into TextEdit, ran on macOS 15
+and 26. Nobody has tried it by hand yet, and macOS 13 and 14 have not been
+tested.
 
 INSTALL
-1. Drag Rekounts.app to the Applications shortcut in this disk image.
-2. Eject the disk image. Open Rekounts from Applications.
-3. This preview is not Developer ID signed or notarized by Apple. If macOS
-   says it could not verify Rekounts, choose Done, not Move to Trash. If you
-   trust this download, open System Settings > Privacy & Security and choose
-   Open Anyway for Rekounts.
+1. Drag Rekounts to the Applications shortcut in this disk image.
+2. Eject the disk image. Open Rekounts from Applications. macOS checks it
+   first, which can take a minute or two.
+3. This preview is not Developer ID signed or notarized by Apple, so macOS
+   says it could not verify Rekounts. Choose Done, not Move to Trash. If you
+   trust this download, open System Settings > Privacy & Security, scroll down
+   to Security and choose Open Anyway next to Rekounts. macOS asks once more:
+   now choose Open Anyway (or Open), not Done, and enter your Mac password.
    Managed Macs may not allow this. Follow Apple's current guidance:
    https://support.apple.com/en-us/102445
 4. First launch downloads the speech model (about 486 MB). The interface
    may take a few minutes to appear. Later launches use the downloaded model.
-5. In Rekounts' Permissions window, choose Allow for Microphone and
-   Accessibility, and switch Rekounts on where macOS asks for it. If macOS
-   asks about keystrokes instead of Accessibility, allow that, then choose
-   Allow for Accessibility once more. Choose it for Input Monitoring too.
-   macOS does not always ask about that one; if nothing happens, carry on.
-   If it offers to quit and reopen Rekounts, choose Later.
-6. Quit and reopen Rekounts from its menu-bar icon. If the hotkey does nothing
-   then, choose Open Settings next to Input Monitoring and switch Rekounts on.
+5. Rekounts' Permissions window opens. Allow all three:
+   - Input Monitoring: macOS asks about keystrokes by itself. Choose Open
+     System Settings, switch Rekounts on and enter your Mac password. If macOS
+     offers to quit and reopen Rekounts, choose Later.
+   - Microphone: choose Allow in both windows.
+   - Accessibility: choose Allow, then Open System Settings, and switch
+     Rekounts on. If macOS asks about keystrokes instead, allow that first,
+     then choose Allow once more.
+6. Quit Rekounts from its menu-bar icon and open it again. Until then Input
+   Monitoring goes on saying Needs access. If the hotkey does nothing after
+   that, choose Open Settings next to Input Monitoring and switch Rekounts on.
 7. Open TextEdit, click in a new document, hold Control + Command, say a
    short sentence, and release. The text should appear in your document.
 
 UPDATE FROM AN EARLIER PREVIEW
 macOS ties the permissions to the exact build. After an update they still look
 switched on, but they no longer work. So the old entries have to go first:
-1. Quit Rekounts. Drag the new Rekounts.app to Applications and choose Replace.
+1. Quit Rekounts. Drag the new Rekounts to Applications and choose Replace.
    Your settings, history and speech models stay.
 2. In System Settings > Privacy & Security, open Accessibility, select Rekounts
    and remove it with the minus button. Do the same under Input Monitoring.
    macOS asks for your Mac password.
-3. Open Rekounts and allow everything again, as in steps 5 and 6 above.
+3. Open Rekounts. macOS blocks the new version like the first time: approve it
+   as in step 3 above. Then allow everything again, as in steps 5 and 6.
 
 No Apple Developer membership or payment is needed to use this preview.
 Rekounts processes speech on your Mac; it does not upload your audio.
