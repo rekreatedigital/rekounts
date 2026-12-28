@@ -695,6 +695,10 @@ _WIN_ATOMIC_CHUNK_CHARS = 48
 # this. Use real Notepad; docs/manual-smoke-test.md has the procedure.
 _KEYSTROKE_SAFE_CHARS = 0
 
+# Saving and filling the clipboard normally takes a few milliseconds. After
+# longer than this, check the keys and the window once more before pasting.
+_LOOK_AGAIN_AFTER = 0.05
+
 
 class _Win32Backend:
     """Windows backend built on ctypes (user32/kernel32/advapi32) + win32clipboard.
@@ -1389,6 +1393,7 @@ class TextInserter:
         if abort is not None:
             return abort
         b = self.backend
+        looked = time.monotonic()
         snapshot = b.backup_clipboard()
         seq_ours = None
         # Everything after the borrow runs under finally: if send_paste raises
@@ -1398,6 +1403,15 @@ class TextInserter:
         try:
             b.set_clipboard_text(text)
             seq_ours = b.clipboard_sequence()
+            if time.monotonic() - looked > _LOOK_AGAIN_AFTER:
+                # Another program kept the clipboard busy. By now the next
+                # dictation may have begun, which would turn Ctrl+V into
+                # Win+Ctrl+V, or another window may be in front.
+                abort = self._guard(expected)
+                if abort is not None:
+                    return abort
+                if b.clipboard_sequence() != seq_ours:
+                    raise RuntimeError("something new was copied before the paste")
             b.send_paste()
             time.sleep(self.restore_delay)
             return InsertResult.PASTED
