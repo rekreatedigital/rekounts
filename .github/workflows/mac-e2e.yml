@@ -12,11 +12,11 @@ jobs:
   accept:
     strategy:
       fail-fast: false
-      matrix: {machine: [macos-15]}
+      matrix: {machine: [macos-15-intel]}
     # Mac machines are scarce: never more than one of these on each kind of Mac.
     concurrency: {group: "mac-e2e-${{ matrix.machine }}", cancel-in-progress: true}
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 23
+    timeout-minutes: 25
     env:
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -46,9 +46,9 @@ jobs:
         with: {name: "paste-${{ matrix.machine }}", path: out}
       - name: App Nap, lock screen, quitting
         if: ${{ !cancelled() }}
-        timeout-minutes: 10
+        timeout-minutes: 12
         env: {E2E_OUT: out2}
-        run: python -u suite.py quiet 8 2>&1 | tee out2/log.txt
+        run: python -u suite.py quiet 10 2>&1 | tee out2/log.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "quiet-${{ matrix.machine }}", path: out2}

@@ -5,6 +5,7 @@ quiet: App Nap as on a normal Mac (lock and unlock, a minute of doing nothing wi
 """
 import signal
 import lost, lost2, behind, busy
+from final import still_allowed
 from busy import *
 
 PART = sys.argv[1]; END = T0 + float(sys.argv[2]) * 60
@@ -73,14 +74,22 @@ def one_after(name, what):
     at, pressed = log_size(), time.time(); kind = speak(name); say(f"Rekounts noticed the keys {reaction(at, pressed)} s after the press"); check(what, kind == "the words", kind); shot(name)
 
 
+def napping(name):
+    """Is macOS slowing a program down? The line stays empty when it is not."""
+    pid = pid_of(name); return "not running" if not pid else re.sub(r"\s+", " ", sh(f"sudo taskinfo {pid} 2>/dev/null | grep -i 'suppression'; ps -o pri=,time= -p {pid}", show=False)[1])
+
+
+def control_program(): sh("killall TextEdit", show=False); sh("open -gj -a Calculator"); time.sleep(1); say("App Nap control, a hidden Calculator:", napping("Calculator"))          # started after App Nap was allowed
+
+
 def nap_and_lock():
-    fresh("nap"); pid = pid_of("Rekounts"); open_doc("nap-lock"); look_at(pid, "nap-before"); press_the_lock_keys(); time.sleep(0.05); key(CMD, False, F_CTRL); time.sleep(0.03); key(CTRL, False, 0); time.sleep(1); say("locked:", locked()); watch(pid, 70, "locked", 10); look_at(pid, "nap-locked")
+    fresh("nap"); pid = pid_of("Rekounts"); open_doc("nap-lock"); look_at(pid, "nap-before"); press_the_lock_keys(); time.sleep(0.05); key(CMD, False, F_CTRL); time.sleep(0.03); key(CTRL, False, 0); time.sleep(1); say("locked:", locked()); watch(pid, 70, "locked", 10); say("behind the lock: Rekounts", napping("Rekounts"), "| Calculator", napping("Calculator"), "| TextEdit", napping("TextEdit"))
     lost.LOCKS = check("App Nap on: the Mac can be unlocked again", locked() and unlock())
     if lost.LOCKS: say("the same process:", pid_of("Rekounts") == pid, "|", cpu(pid)); one_after("nap-lock", "App Nap on: the dictation right after unlocking arrives")
 
 
 def nap_and_idle():
-    quit_app(); set_config(show_pill=False); fresh("idle"); pid = pid_of("Rekounts"); open_doc("nap-idle"); time.sleep(65); say("after a minute of doing nothing:", cpu(pid)); sh(f"sudo taskinfo {pid} 2>/dev/null | grep -i -E 'suppression|darwin BG|latency qos|role:'"); one_after("nap-idle", "App Nap on, no pill, a minute of nothing: the dictation arrives")
+    quit_app(); set_config(show_pill=False); fresh("idle"); pid = pid_of("Rekounts"); open_doc("nap-idle"); time.sleep(65); say("after a minute of doing nothing:", cpu(pid)); say("Rekounts", napping("Rekounts"), "| Calculator", napping("Calculator")); one_after("nap-idle", "App Nap on, no pill, a minute of nothing: the dictation arrives")
     quit_app(); set_config(show_pill=True)
 
 
@@ -92,6 +101,21 @@ def lock_screen():
     check("the hotkey does not record on the lock screen", not held_there and not new, f"recorded: {held_there}, History {new}")
     before = entries(); p = subprocess.Popen(["afplay", str(CLIP)]); time.sleep(0.5); press_the_lock_keys(); time.sleep(1.2); key(CMD, False, F_CTRL); time.sleep(0.03); key(CTRL, False, 0); p.wait(); time.sleep(8); unlock(); new = entries()[len(before):]
     check("talking while locking: nothing is kept", not new, f"History {new}"); say("the letter:", repr(textedit_text()))
+
+
+def many_locks(times=8):
+    """Talk while locking, again and again. When the log goes quiet: is the process gone, stuck or asleep?"""
+    if not lost.LOCKS: return
+    fresh("many-locks"); took = []
+    for n in range(times):
+        if time.time() > END: break
+        pid, at = pid_of("Rekounts"), log_size(); p = subprocess.Popen(["afplay", "-t", "4", str(CLIP)]); time.sleep(0.5); press_the_lock_keys(); time.sleep(1.2); key(CMD, False, F_CTRL); time.sleep(0.03); key(CTRL, False, 0); t = time.time()
+        while time.time() - t < 25 and "dictation timing" not in log_from(at): time.sleep(0.2)
+        done = "dictation timing" in log_from(at); took.append(round(time.time() - t, 1) if done else "STALLED")
+        if not done: say("STALLED. The process:", pid, "now", pid_of("Rekounts"), "|", cpu(pid)); trace(log_from(at)); look_at(pid, f"stalled-{n + 1}"); time.sleep(5); say("5 s later:", cpu(pid), "|", repr(log_from(at)[-300:]))
+        p.wait(); unlocked = unlock()
+        if not done: time.sleep(5); say("after unlocking:", unlocked, cpu(pid), "|", repr(log_from(at)[-400:])); look_at(pid, f"stalled-{n + 1}-unlocked")
+    check(f"{len(took)} locks while talking: the transcription always ends behind the lock", took and "STALLED" not in took, took)
 
 
 def quits(times=8):
@@ -109,7 +133,7 @@ def quits(times=8):
 
 
 if __name__ == "__main__":
-    steps = {"paste": (machine, microphone, prepare, ready, late_program, own_paste, two_in_a_row, quit_at_once, how_late_is_textedit, busy_mac), "quiet": (prepare, nap_on, nap_and_lock, nap_and_idle, lock_screen, quits)}[PART]
+    steps = {"paste": (machine, microphone, prepare, ready, late_program, own_paste, two_in_a_row, quit_at_once, how_late_is_textedit, busy_mac), "quiet": (prepare, nap_on, control_program, nap_and_lock, nap_and_idle, lock_screen, quits, still_allowed, many_locks)}[PART]
     for s in steps:
         if time.time() < END: step(s)
         else: results.append((False, f"{s.__name__} not reached in time", ""))
