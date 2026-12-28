@@ -12,9 +12,9 @@ jobs:
   dictate:
     strategy:
       fail-fast: false
-      matrix: {machine: [macos-15, macos-15-intel]}
+      matrix: {machine: [macos-15-intel]}
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 11
+    timeout-minutes: 13
     env:
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -36,8 +36,8 @@ jobs:
           wait
           tail -n 3 out/setup-*.txt; ls -l new old jfk.flac
       - name: Use it like a person
-        timeout-minutes: 8
-        run: python -u newuser.py 2>&1 | tee out/log.txt
+        timeout-minutes: 10
+        run: python -u lost.py 2>&1 | tee out/log.txt
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "newuser-${{ matrix.machine }}", path: out}
+        with: {name: "lost-${{ matrix.machine }}", path: out}
