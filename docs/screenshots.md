@@ -27,7 +27,8 @@ be what the user actually sees.
 ```
 
 rewrites the four `docs/img/hub-*.png` images — Dictation, Insights, Dictionary,
-Settings. Rerun it after any change to `rekounts/ui/dashboard.py`,
+Settings — and `docs/img/unsaved-text.png`, the window for a text that found no
+field while History was off. Rerun it after any change to `rekounts/ui/dashboard.py`,
 `rekounts/ui/settings_page.py` or `rekounts/ui/theme.py`.
 
 It takes a few seconds, nothing appears on screen, and it is safe to run while

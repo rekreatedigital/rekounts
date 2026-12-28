@@ -107,7 +107,11 @@ your Windows user profile can read these files, exactly like your documents.
   (`"history_enabled": false` in `config.json` is the same switch.) With it
   off, `History.add()` does nothing — no rows are written at all. If a dictation
   then finds no text field to go to, it opens in a small window for you to copy,
-  and is gone when you close that.
+  and is gone when you close that. The window's title says so: "Not inserted and
+  not saved: copy this text before closing".
+
+  <img src="img/unsaved-text.png" width="420"
+       alt="A plain window holding a dictated text, ready to copy" />
 
 **This switch covers `history.db` and nothing else.** In particular it does not
 cover the Scratchpad: if you have written or dictated into the note, that text is

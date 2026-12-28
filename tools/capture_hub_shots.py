@@ -77,6 +77,9 @@ DICTIONARY = [("faster-whisper", "faster whisper"),
               ("Rekounts", ""),
               ("webhook", "web hook")]
 
+UNSAVED_TEXT = ("Hi team, the meeting moved to 3:30 on Friday. Please bring the printed "
+                "samples and the price list. I will send the updated plan tonight.")
+
 # Times of day the sample dictations happen at, so every day reads plausibly
 # instead of clustering. Sorted; a subset is used per day.
 SLOTS = [(9, 14), (10, 41), (11, 58), (13, 22), (15, 7), (16, 49), (18, 33)]
@@ -207,6 +210,26 @@ def capture(dash, app, page_name, name):
           f"({WIN_W}x{WIN_H} @{SCALE}x, {size_kb:.0f} KB)")
 
 
+def capture_unsaved_text(dash, app):
+    """The window for a dictation that was neither inserted nor saved."""
+    class OffScreen(QtWidgets.QPlainTextEdit):
+        def show(self):
+            self.setAttribute(QtCore.Qt.WA_DontShowOnScreen)
+            super().show()
+
+    real, QtWidgets.QPlainTextEdit = QtWidgets.QPlainTextEdit, OffScreen
+    try:
+        dash.recover_dictation(UNSAVED_TEXT)
+    finally:
+        QtWidgets.QPlainTextEdit = real
+    window = next(w for w in app.topLevelWidgets() if isinstance(w, OffScreen))
+    _settle(app)
+    path = OUT_DIR / "unsaved-text.png"
+    _framed(_grab(window)).save(str(path), "PNG")
+    window.close()
+    print(f"wrote {path.relative_to(REPO)}")
+
+
 def main():
     # Belt and braces: prove the sandbox took before anything opens a DB. If it
     # ever doesn't, the next lines would seed the user's real history.
@@ -245,6 +268,7 @@ def main():
                             ("Dictionary", "hub-dictionary"),
                             ("Settings", "hub-settings")):
         capture(dash, app, page_name, name)
+    capture_unsaved_text(dash, app)
 
     dash.deleteLater()
     history.close()
