@@ -259,12 +259,13 @@ def test_modifiers_down_reads_the_real_key_state(backend):
     assert backend.modifiers_down() in (True, False)
 
 
-def test_the_right_mouse_button_can_be_asked_for():
-    """right_button_down() answers False if a name is wrong, so ask here directly."""
+def test_the_mouse_button_and_the_count_of_key_events_can_be_asked_for(backend):
+    """The app does without them if a name is wrong. Here that must not go unseen."""
     import Quartz
     assert Quartz.CGEventSourceButtonState(
         Quartz.kCGEventSourceStateHIDSystemState,
         Quartz.kCGMouseButtonRight) in (True, False)
+    assert isinstance(backend._modifier_events(), int)
 
 
 def test_foreground_window_reads_the_real_frontmost_app(backend):

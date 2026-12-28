@@ -502,6 +502,11 @@ class _MacBackend(_Backend):
         self._pasteboard = appkit.NSPasteboard.generalPasteboard()
         self._accessibility = accessibility
 
+    # Our Cmd+V leaves macOS believing that Command is held, until somebody touches a
+    # modifier key. So the paste notes how often that had happened, and whether one
+    # was down. For all backends together: saving the settings builds a new one.
+    _at_paste = None
+
     # -- window / focus -----------------------------------------------------
     def foreground_window(self):
         try:
@@ -527,7 +532,22 @@ class _MacBackend(_Backend):
         return (self._accessibility or _probe_accessibility)()
 
     # -- modifiers ----------------------------------------------------------
+    def _modifier_events(self):
+        """How often a modifier key went down or up so far, or None if unknown."""
+        try:
+            return int(self._q.CGEventSourceCounterForEventType(
+                self._q.kCGEventSourceStateHIDSystemState,
+                self._q.kCGEventFlagsChanged))
+        except Exception:
+            return None
+
     def modifiers_down(self):
+        noted = _MacBackend._at_paste
+        if noted is not None:
+            events, down = noted
+            if events is not None and events == self._modifier_events():
+                return down
+            _MacBackend._at_paste = None
         try:
             state = self._q.kCGEventSourceStateHIDSystemState
             for code in _KVK_MODIFIERS:
@@ -607,9 +627,11 @@ class _MacBackend(_Backend):
         down = q.CGEventCreateKeyboardEvent(None, _KVK_ANSI_V, True)
         up = q.CGEventCreateKeyboardEvent(None, _KVK_ANSI_V, False)
         # The Command flag rides on the V events themselves, so there is no
-        # separate synthetic modifier press that could be left stuck down.
+        # separate synthetic modifier press that could be left stuck down. macOS
+        # goes on reporting one all the same; see _at_paste.
         q.CGEventSetFlags(down, q.kCGEventFlagMaskCommand)
         q.CGEventSetFlags(up, q.kCGEventFlagMaskCommand)
+        _MacBackend._at_paste = self._modifier_events(), self.modifiers_down()
         self._post(down)
         self._post(up)
 
@@ -1565,11 +1587,13 @@ class TextInserter:
         """Leave our text to a program that reads it late, then give back what was
         there: after ``restore_delay``, or as soon as the user may be about to
         paste that themselves, with the keyboard or from the right-click menu."""
-        b, sent = self.backend, time.monotonic()
+        b, sent, clicked = self.backend, time.monotonic(), False
         try:
             while (waited := time.monotonic() - sent) < self.restore_delay:
-                if waited >= _LEAST_LOAN and (
-                        b.modifiers_down() or b.right_button_down()):
+                # The menu stays open after the click. A key is another matter: right
+                # after the paste, our own Ctrl may still read as down.
+                clicked = clicked or b.right_button_down()
+                if waited >= _LEAST_LOAN and (clicked or b.modifiers_down()):
                     break
                 time.sleep(0.01)
         finally:

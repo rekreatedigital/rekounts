@@ -31,12 +31,19 @@ class FakeQuartz:
     kCGEventFlagMaskCommand = 1 << 20
     kCGHIDEventTap = 0
     kCGEventSourceStateHIDSystemState = 1
+    kCGEventFlagsChanged = 12
     kCGMouseButtonRight = 1
 
     def __init__(self):
         self.posted = []
         self.keys_down = set()
+        self.modifier_events = 0
         self.buttons_down = set()
+
+    def hold(self, *codes):
+        """The user holds these modifier keys now, and no others."""
+        self.keys_down = set(codes)
+        self.modifier_events += 1
 
     def CGEventCreateKeyboardEvent(self, source, keycode, down):
         return FakeEvent(keycode, down)
@@ -49,6 +56,14 @@ class FakeQuartz:
 
     def CGEventPost(self, tap, event):
         self.posted.append(event)
+        if event.flags == self.kCGEventFlagMaskCommand:
+            # Measured on macOS 15: Command reads as held from here on, until a
+            # modifier key is really touched. And this is not counted as one.
+            self.keys_down.add(55)
+
+    def CGEventSourceCounterForEventType(self, state, kind):
+        assert kind == self.kCGEventFlagsChanged
+        return self.modifier_events
 
     def CGEventSourceKeyState(self, state, keycode):
         return keycode in self.keys_down
@@ -130,6 +145,7 @@ class FakeAppKit:
 
 
 def make_backend(pid=4242):
+    _MacBackend._at_paste = None       # another Mac
     q = FakeQuartz()
     ak = FakeAppKit(pid)
     pb = ak._pb
@@ -167,6 +183,31 @@ def test_modifiers_down_polls_the_modifier_keycodes():
     assert b.modifiers_down() is True
     q.keys_down = {62}          # right Control held
     assert b.modifiers_down() is True
+
+
+def test_nobody_holds_command_after_our_own_paste():
+    """macOS says so. Every text that came next waited 2 seconds for it."""
+    b, q, _ = make_backend()
+    b.send_paste()
+    assert q.keys_down == {55}
+    after_saving_the_settings = _MacBackend(
+        quartz=q, appkit=b._ak, accessibility=lambda: True)
+    assert not b.modifiers_down() and not after_saving_the_settings.modifiers_down()
+    q.hold(56)
+    assert after_saving_the_settings.modifiers_down()
+    b.send_paste()                     # although Shift stays down
+    assert b.modifiers_down()
+    q.hold()
+    assert not b.modifiers_down()
+
+
+def test_a_mac_that_does_not_count_key_events_is_asked_as_before():
+    b, q, _ = make_backend()
+    q.CGEventSourceCounterForEventType = None
+    b.send_paste()
+    assert b.modifiers_down()
+    q.hold()
+    assert not b.modifiers_down()
 
 
 def test_right_button_down():
@@ -303,7 +344,7 @@ def test_focus_change_between_capture_and_insert_aborts():
 
 def test_held_ptt_modifiers_are_waited_out_before_paste():
     ins, b, q, pb = make_inserter()
-    q.keys_down = {55, 59}             # Cmd+Ctrl held (the default mac hotkey)
+    q.hold(55, 59)                     # Cmd+Ctrl held (the default mac hotkey)
     waited = []
 
     real_send = b.send_paste
@@ -318,7 +359,7 @@ def test_held_ptt_modifiers_are_waited_out_before_paste():
     assert ins.insert("hi") == InsertResult.PASTED
     assert waited == [False]           # still held -> proceeded after timeout
 
-    q.keys_down = set()
+    q.hold()
     waited.clear()
     assert ins.insert("hi") == InsertResult.PASTED
     assert waited == [True]            # released -> clean Cmd+V

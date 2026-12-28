@@ -16,7 +16,7 @@ import pytest
 from rekounts import text_inserter
 from rekounts.text_inserter import (
     CF_UNICODETEXT, InsertResult, TextInserter, _Win32Backend)
-from tests.test_text_inserter_macos import FakeAppKit, make_backend
+from tests.test_text_inserter_macos import _KVK_ANSI_V, FakeAppKit, make_backend
 from tests.test_text_inserter_win32 import _as_windows_keeps_it, _Clipboard
 
 MAC_TEXT = FakeAppKit.NSPasteboardTypeString
@@ -82,9 +82,7 @@ class Desk:
         self.sent = []                # (when, with which keys held)
         backend.foreground_window = lambda: self.front
         backend.is_no_target = backend.is_blocked = lambda window: False
-        backend.modifiers_down = lambda: bool(self.keys)
         backend.right_button_down = lambda: self.right_button
-        backend.send_paste = self._app_pastes
         backend.type_unicode = lambda text, *a, **k: self.arrived.append(
             (self.front, "typed: " + text))
 
@@ -104,10 +102,17 @@ class Desk:
                 lambda: self.arrived.append((window, self.read())))
 
     def press(self, when, *keys):
-        self.at(when, lambda: self.keys.update(keys))
+        self.at(when, lambda: self.hold_keys(self.keys | set(keys)))
 
     def release(self, when, *keys):
-        self.at(when, lambda: self.keys.difference_update(keys))
+        self.at(when, lambda: self.hold_keys(self.keys - set(keys)))
+
+    def hold_keys(self, keys):
+        self.keys = keys
+
+    def click_right(self, when):
+        self.at(when, lambda: setattr(self, "right_button", True))
+        self.at(when + 0.1, lambda: setattr(self, "right_button", False))
 
     def paste_by_hand(self, ctrl, v, up):
         self.press(ctrl, "Ctrl")
@@ -162,6 +167,8 @@ class WindowsDesk(Desk):
         self.clip.desk = self
         backend._clip, backend._put = self.clip, self.clip.SetClipboardData
         backend.clipboard_sequence = lambda: self.clip.changes
+        backend.modifiers_down = lambda: bool(self.keys)
+        backend.send_paste = self._app_pastes
 
     def read(self):
         return self.clip.data[CF_UNICODETEXT].decode("utf-16-le").rstrip("\0")
@@ -183,10 +190,15 @@ class WindowsDesk(Desk):
 
 
 class MacDesk(Desk):
+    CODES = {"Ctrl": 59, "Win": 55, "Shift": 56}
+
     def __init__(self, clock):
-        backend, _, self.clip = make_backend()
+        backend, self.quartz, self.clip = make_backend()
         super().__init__(clock, backend)
         self.copy("old")
+        post = self.quartz.CGEventPost
+        self.quartz.CGEventPost = lambda tap, event: (
+            post(tap, event), self._posted(event))
         save = backend.backup_clipboard
         backend.backup_clipboard = lambda: (save(), clock.sleep(self.saving_takes))[0]
 
@@ -199,6 +211,14 @@ class MacDesk(Desk):
 
     def refuse_our_text(self):
         self.clip.setString_forType_ = lambda text, kind: False
+
+    def hold_keys(self, keys):
+        super().hold_keys(keys)
+        self.quartz.hold(*(self.CODES[key] for key in keys))
+
+    def _posted(self, event):
+        if event.keycode == _KVK_ANSI_V and event.down:
+            self._app_pastes()
 
 
 def _desk(kind, monkeypatch):
@@ -249,10 +269,11 @@ def test_the_users_own_paste_gets_their_own_copy(desk, seconds):
     assert desk.an_hour_later() == ([("A", "words"), ("A", "old")], "old")
 
 
-def test_and_so_does_paste_from_the_right_click_menu(desk):
-    desk.at(0.4, lambda: setattr(desk, "right_button", True))
-    desk.at(0.5, lambda: setattr(desk, "right_button", False))
-    desk.at(0.8, desk.paste)
+@pytest.mark.parametrize("seconds", [0.05, 0.4])
+def test_and_so_does_paste_from_the_right_click_menu(desk, seconds):
+    """Also when the click is over before the words may go."""
+    desk.click_right(seconds)
+    desk.at(seconds + 0.4, desk.paste)
     desk.insert("words")
     assert desk.an_hour_later() == ([("A", "words"), ("A", "old")], "old")
 
@@ -281,6 +302,7 @@ def test_two_texts_in_a_row(desk, settings_saved_in_between):
     first = desk.inserter()
     second = desk.inserter() if settings_saved_in_between else first
     assert first.insert("one") == second.insert("two") == InsertResult.PASTED
+    assert desk.sent[1][0] < 1.1      # and a Mac's Command key is not waited for
     assert desk.an_hour_later() == ([("A", "one"), ("A", "two")], "old")
 
 
