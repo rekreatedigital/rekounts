@@ -67,6 +67,23 @@ def test_polling_only_runs_while_setup_is_visible(dialog, app):
     assert not dialog._timer.isActive()
 
 
+def test_window_opens_beside_the_questions_macos_asks(dialog, app):
+    dialog.open_and_raise()
+    app.processEvents()
+    left = dialog.screen().availableGeometry().left()
+    assert left <= dialog.x() < left + 40
+    dialog.move(300, 200)               # where the user puts it, it stays
+    dialog.close()
+    dialog.open_and_raise()
+    app.processEvents()
+    assert dialog.pos() == QtCore.QPoint(300, 200)
+
+
+def test_input_monitoring_comes_last(dialog):
+    """Allowed first, Accessibility would still be missing and nothing would work."""
+    assert list(dialog.allow_buttons) == ["Microphone", "Accessibility", "Input Monitoring"]
+
+
 def test_failed_request_offers_manual_settings(dialog):
     dialog._requester.return_value = False
     dialog.request("Microphone")
